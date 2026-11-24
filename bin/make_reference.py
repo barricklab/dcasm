@@ -23,7 +23,9 @@ Only the build columns of the assembly's assemblies.csv row are written; the res
 """
 
 import argparse
+import contextlib
 import csv
+import fcntl
 import datetime
 import glob
 import gzip
@@ -44,7 +46,8 @@ PAIR_FIELDS = ["accession", "group", "assembly_type", "organism", "strain", "bio
 BUILD_FIELDS = ["file", "n_sequences", "seq_ids", "genome_size", "source_sha256", "isescan_version",
                 "fraggenescan_version", "breseq_version", "n_mobile_element", "n_repeat_region",
                 "date", "command"]
-RESULT_FIELDS = ["n_residual", "status", "notes"]
+# written by bin/residuals.py: mutations breseq predicts, evidence it could not explain, coverage
+RESULT_FIELDS = ["n_residual", "n_unassigned_jc", "n_unassigned_mc", "mean_coverage", "status", "notes"]
 FIELDS = PAIR_FIELDS + BUILD_FIELDS + RESULT_FIELDS
 
 
@@ -63,7 +66,22 @@ def run(cmd, cwd=None, env=None, check=True, log=None):
 
 
 def brefito_env():
-    return dict(os.environ, PATH=BREFITO_BIN + os.pathsep + os.environ["PATH"])
+    """The environment to run brefito in: its own bin first, and no conda environment active.
+
+    Run from an active environment (`conda run -p env ...`), the conda envs snakemake activates
+    for each rule would take that environment's place in PATH rather than going in front, so
+    brefito's own bin would stay ahead of them and its Python would run the rule's scripts.
+    ISEScan then fails to load libssw.so, which only its own env provides."""
+    env = dict(os.environ)
+    active = env.get("CONDA_PREFIX")
+    path = [p for p in env.get("PATH", "").split(os.pathsep)
+            if not (active and os.path.normpath(p) == os.path.normpath(os.path.join(active, "bin")))]
+    for k in list(env):
+        if k in ("CONDA_PREFIX", "CONDA_DEFAULT_ENV", "CONDA_PROMPT_MODIFIER") or re.match(r"CONDA_PREFIX_\d+$", k):
+            del env[k]
+    env["CONDA_SHLVL"] = "0"
+    env["PATH"] = os.pathsep.join([BREFITO_BIN] + path)
+    return env
 
 
 def count_features(text):
@@ -167,6 +185,34 @@ def tool_versions(build_dir):
     return isescan, fraggenescan, breseq
 
 
+@contextlib.contextmanager
+def csv_lock():
+    """Hold an exclusive lock while reading, changing and writing assemblies.csv, so that builds
+    and breseq runs going at the same time do not overwrite each other's rows."""
+    with open(CSV_PATH + ".lock", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def update_row(acc, fields, new_status="pending"):
+    """Merge `fields` into the assemblies.csv row for acc (made if missing), under the lock."""
+    with csv_lock():
+        rows = csv_rows()
+        row = next((r for r in rows if r["accession"] == acc), None)
+        if row is None:
+            row = {"accession": acc, "status": new_status}
+            rows.append(row)
+        for k, v in fields.items():
+            if callable(v):
+                row[k] = v(row.get(k, ""))
+            else:
+                row[k] = v
+        write_csv(rows)
+
+
 def csv_rows():
     if not os.path.exists(CSV_PATH):
         return []
@@ -266,22 +312,15 @@ def main():
           f"{len(final_text) / 1e6:.1f} MB raw); "
           f"{after[0]} mobile_element, {after[1]} repeat_region")
 
-    rows = csv_rows()
-    row = next((r for r in rows if r["accession"] == acc), None)
-    if row is None:
-        row = {"accession": acc, "status": "pending"}
-        rows.append(row)
-    # organism and strain come from the assembly only if nothing has been filled in already
-    row["organism"] = row.get("organism") or organism
-    row["strain"] = row.get("strain") or strain
-    row.update({
+    update_row(acc, {
+        # organism and strain come from the assembly only if nothing has been filled in already
+        "organism": lambda old: old or organism, "strain": lambda old: old or strain,
         "file": os.path.basename(out_path), "n_sequences": len(seq_ids), "seq_ids": " ".join(seq_ids),
         "genome_size": size, "source_sha256": source_sha, "isescan_version": isescan_version,
         "fraggenescan_version": fraggenescan_version, "breseq_version": breseq_version,
         "n_mobile_element": after[0], "n_repeat_region": after[1],
         "date": datetime.date.today().isoformat(), "command": command,
     })
-    write_csv(rows)
     print(f"{CSV_PATH}: recorded {acc}")
     if not args.keep_build:
         shutil.rmtree(build, ignore_errors=True)

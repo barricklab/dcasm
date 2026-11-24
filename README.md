@@ -23,8 +23,11 @@ conda env create -f environment.yml --prefix=$PWD/env
 conda run -p $PWD/env bin/check_repo.py      # or: conda activate $PWD/env
 ```
 
-It holds Python and the NCBI Datasets CLI. brefito, which `bin/make_reference.py` uses to run ISEScan
-and breseq, keeps its own environment (`~/miniconda3/envs/brefito`).
+It holds Python and the NCBI Datasets CLI. brefito, which `bin/make_reference.py` and
+`bin/residuals.py` use to run ISEScan and breseq, keeps its own environment
+(`~/miniconda3/envs/brefito`). Both scripts run brefito with no conda environment active. Otherwise
+the conda envs brefito's workflow rules activate would take the active environment's place in PATH,
+instead of going in front of brefito's own bin.
 
 ## Layout
 
@@ -33,7 +36,7 @@ and breseq, keeps its own environment (`~/miniconda3/envs/brefito`).
   on, whether each was `selected`, and the `drop_reason` of each it set aside.
 * `references/`: the committed references. `<accession>.isescan.gbk.gz` is the GenBank assembly with
   ISEScan's IS element annotations added, and `<accession>.isescan.csv` is ISEScan's table of what it
-  found. Other projects can use these files by their raw URLs.
+  found. ISEScan writes no table when it finds no IS elements, which is common for phages. Other projects can use these files by their raw URLs.
 * `bin/`: the tools (see Tools).
 * `build/`: gitignored working directories, one per assembly, where brefito downloads the assembly and
   reads and runs ISEScan and breseq.
@@ -56,6 +59,8 @@ everything about a pair, and brefito sample sheets are written into `build/<acce
 | `sequencing_tech`, `assembler` | as given in the NCBI assembly report |
 | `file` … `command` | how the committed reference was built, written by `bin/make_reference.py`: file name, sequence count and ids, genome size, SHA-256 of the GenBank download, ISEScan / FragGeneScan / breseq versions, `mobile_element` and `repeat_region` feature counts, date and command |
 | `n_residual` | number of mutations breseq predicted with these reads against the committed reference |
+| `n_unassigned_jc`, `n_unassigned_mc` | new-junction and missing-coverage evidence breseq could not assign to a mutation (rejected junctions excluded); not counted as residuals, but worth a look in a pair meant to have no differences |
+| `mean_coverage` | average read depth over the reference in that breseq run |
 | `status` | `pending` (not evaluated yet), `clean` (`n_residual` is 0), `residual` (breseq predicted mutations), or `rejected` (unusable for another reason, given in `notes`) |
 | `notes` | free text |
 
@@ -123,8 +128,18 @@ bin/find_assemblies.py add       # selected candidates -> assemblies.csv as pend
 
 2. Fill in the row's pair columns, or let `bin/find_assemblies.py add` write the row first. A row
    made by hand gets `sra_source` from `bin/sra_source.py <accession>`.
-3. Run breseq with the reads against the committed reference, and record `n_residual` and `status`.
-   (A driver for this step is still to come.)
+3. Run breseq with the reads against the committed reference. This records `n_residual`, the
+   unassigned evidence, `mean_coverage` and `status`:
+
+   ```bash
+   bin/residuals.py run GCA_001683415.1     # or: run --built, for every pair with a reference
+   bin/residuals.py show GCA_001683415.1    # list a pair's residual mutations
+   ```
+
+   All runs share one brefito sheet, `build/residuals/data.csv`. Each assembly is a sample of its
+   own, with only its Illumina runs for now, and its own reference row. brefito downloads the reads
+   from the SRA, trims them with fastp and runs breseq with `-l 120`. The reads are deleted
+   afterwards, and breseq's output in `build/residuals/breseq-references/` is kept.
 4. Check everything:
 
    ```bash
@@ -142,4 +157,6 @@ bin/find_assemblies.py add       # selected candidates -> assemblies.csv as pend
 * `bin/find_assemblies.py`: finds and selects candidate pairs (see Finding assemblies).
 * `bin/sra_source.py <accession>... | --all`: looks up each row's runs at NCBI and records in
   `sra_source` whether they were loaded from mapped BAM files. Run records are cached in `.cache/`.
+* `bin/residuals.py run|summarize|show`: runs breseq on pairs and records the results (see Adding
+  an assembly).
 * `bin/check_repo.py`: checks the conventions above and lists rows still `pending`.

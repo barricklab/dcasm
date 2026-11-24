@@ -53,7 +53,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from make_reference import CSV_PATH, csv_rows, write_csv  # noqa: E402
+from make_reference import CSV_PATH, csv_lock, csv_rows, write_csv  # noqa: E402
 import sra_source  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -67,6 +67,7 @@ EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
 SRA_BATCH = 50          # BioSamples per esearch
 SRA_FETCH_BATCH = 100   # SRA experiment records per efetch
 NCBI_DELAY = 0.4        # NCBI allows three requests a second without an API key
+MIN_BIOLOGICAL_READ = 30   # mean length (bp) below which a read of a spot is technical (an index)
 
 # NCBI taxa pulled for each group. Phages: Caudoviricetes (tailed dsDNA phages), Microviridae,
 # Inoviridae and Tectiviridae.
@@ -415,6 +416,12 @@ def parse_sra_packages(xml):
             # nreads is the reads per spot, or "variable" for long-read runs (one read a spot)
             nreads = stats.get("nreads", "") if stats is not None else ""
             nreads = int(nreads) if nreads.isdigit() else (1 if nreads == "variable" else 0)
+            # The reads of a spot that hold sequence. nreads also counts empty placeholder reads
+            # (count 0) and short technical ones such as index reads, so a run declared SINGLE can
+            # say nreads=2 with nothing in the second read, and a declared layout can be wrong
+            # either way. 0 when the SRA gives no per-read statistics.
+            bio_reads = sum(1 for rd in (stats.findall("Read") if stats is not None else [])
+                            if int(rd.get("count", 0) or 0) > 0 and float(rd.get("average", 0) or 0) >= MIN_BIOLOGICAL_READ)
             out.append({
                 "run_accession": run.get("accession", ""), "biosample": biosample,
                 "instrument_platform": platform, "instrument_model": model,
@@ -422,7 +429,8 @@ def parse_sra_packages(xml):
                 "library_strategy": lib.findtext("LIBRARY_STRATEGY", "") if lib is not None else "",
                 "library_source": lib.findtext("LIBRARY_SOURCE", "") if lib is not None else "",
                 "read_count": run.get("total_spots", ""), "base_count": run.get("total_bases", ""),
-                "reads_per_spot": nreads, "is_public": run.get("is_public", "") == "true",
+                "reads_per_spot": nreads, "biological_reads": bio_reads,
+                "is_public": run.get("is_public", "") == "true",
                 "published": run.get("published", ""),
                 # the same signs bin/sra_source.py reads: a run loaded from mapped data
                 "mapped": bool(run.get("assembly") or run.find(".//AlignInfo") is not None),
@@ -437,7 +445,9 @@ def sra_runs(biosamples):
     NCBI about these runs again."""
     cache = load_json(SRA_CACHE, {})
     source_cache = sra_source.load_cache()
-    todo = sorted(b for b in set(biosamples) if b not in cache)
+    # entries cached before per-read statistics were kept are looked up again
+    todo = sorted(b for b in set(biosamples)
+                  if b not in cache or any("biological_reads" not in r for r in cache[b]))
     for i in range(0, len(todo), SRA_BATCH):
         batch = todo[i:i + SRA_BATCH]
         text = ncbi("esearch.fcgi", {"db": "sra", "retmode": "json", "retmax": 10000,
@@ -471,10 +481,16 @@ def sra_runs(biosamples):
     return cache
 
 
+def paired(run):
+    """Whether an Illumina run really is paired: its reads, or else its declared layout."""
+    if run.get("biological_reads") in (1, 2):
+        return run["biological_reads"] == 2
+    return run["library_layout"] == "PAIRED"
+
+
 def read_length(run):
     reads, bases = number(run["read_count"]), number(run["base_count"])
-    mates = run.get("reads_per_spot") or (2 if run["library_layout"] == "PAIRED" else 1)
-    return bases / (reads * mates) if reads else 0.0
+    return bases / (reads * (2 if paired(run) else 1)) if reads else 0.0
 
 
 def judge_reads(c, runs):
@@ -487,7 +503,7 @@ def judge_reads(c, runs):
     used = sorted(illumina, key=lambda r: r["run_accession"]) + sorted(long_runs, key=lambda r: r["run_accession"])
     c["runs"] = " ".join(r["run_accession"] for r in used)
     c["read_types"] = " ".join(
-        ("illumina-PE" if r["library_layout"] == "PAIRED" else "illumina-SE") if r["instrument_platform"] == "ILLUMINA"
+        ("illumina-PE" if paired(r) else "illumina-SE") if r["instrument_platform"] == "ILLUMINA"
         else "nanopore" if r["instrument_platform"] == "OXFORD_NANOPORE" else "pacbio" for r in used)
     bases = sum(number(r["base_count"]) for r in illumina)
     c["illumina_coverage"] = round(bases / c["genome_size"], 1) if c["genome_size"] else 0.0
@@ -678,26 +694,55 @@ def cmd_select(args):
 
 # ---------------------------------------------------------------- add
 
+PAIR_COLUMNS = ["group", "assembly_type", "organism", "strain", "biosample", "bioproject", "runs",
+                "read_types", "sra_source", "sequencing_tech", "assembler"]
+
+
+def pair_columns(c):
+    return {"group": c["group"], "assembly_type": c["assembly_type"], "organism": c["organism"],
+            "strain": c["strain"], "biosample": c["biosample"], "bioproject": c["bioproject"],
+            "runs": c["runs"], "read_types": c["read_types"], "sra_source": c["sra_source"],
+            "sequencing_tech": c["sequencing_tech"], "assembler": c["assembly_method"]}
+
+
 def cmd_add(args):
+    """Bring assemblies.csv in line with the selection in candidates.csv.
+
+    New picks are added as pending rows. A row already there that is still selected has its pair
+    columns refreshed (a corrected read layout, say). A pending row that is no longer selected is
+    removed if no reference has been built for it; one with work done is kept, and listed."""
     if not os.path.exists(CANDIDATES):
         sys.exit(f"{CANDIDATES}: run select first")
-    selected = [c for c in csv.DictReader(open(CANDIDATES, newline="")) if c["selected"] == "yes"]
-    rows = csv_rows()
-    have = {r["accession"] for r in rows}
-    added = 0
-    for c in selected:
-        if c["accession"] in have:
-            continue
-        rows.append({
-            "accession": c["accession"], "group": c["group"], "assembly_type": c["assembly_type"],
-            "organism": c["organism"], "strain": c["strain"], "biosample": c["biosample"],
-            "bioproject": c["bioproject"], "runs": c["runs"], "read_types": c["read_types"],
-            "sra_source": c["sra_source"], "sequencing_tech": c["sequencing_tech"],
-            "assembler": c["assembly_method"], "status": "pending",
-        })
-        added += 1
-    write_csv(rows)
-    print(f"{CSV_PATH}: added {added} pending rows ({len(selected) - added} selected were already there)")
+    selected = {c["accession"]: c for c in csv.DictReader(open(CANDIDATES, newline="")) if c["selected"] == "yes"}
+    with csv_lock():
+        rows = csv_rows()
+        have = {r["accession"] for r in rows}
+        added = refreshed = 0
+        kept, removed = [], []
+        out = []
+        for r in rows:
+            c = selected.get(r["accession"])
+            if c:
+                new = pair_columns(c)
+                if any(r.get(k, "") != v for k, v in new.items()):
+                    changed = [k for k, v in new.items() if r.get(k, "") != v]
+                    print(f"  {r['accession']}: refreshed {', '.join(changed)}")
+                    r.update(new)
+                    refreshed += 1
+                out.append(r)
+            elif r["status"] == "pending" and not r["file"]:
+                removed.append(r["accession"])
+            else:
+                kept.append(r["accession"])
+                out.append(r)
+        for acc, c in selected.items():
+            if acc not in have:
+                out.append(dict(pair_columns(c), accession=acc, status="pending"))
+                added += 1
+        write_csv(out)
+    print(f"{CSV_PATH}: {added} added, {refreshed} refreshed, {len(removed)} removed (no longer selected)")
+    if kept:
+        print(f"  no longer selected but kept, since work has been done on them: {' '.join(kept)}")
 
 
 def main():

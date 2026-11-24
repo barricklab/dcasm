@@ -66,14 +66,16 @@ def check_row(r, problems, pending):
             problems.append(f"{where}: file is {r['file']}, expected {file_name(acc)}")
         elif not os.path.exists(os.path.join(REF_DIR, r["file"])):
             problems.append(f"{where}: {REF_DIR}/{r['file']} not found")
-        if not os.path.exists(os.path.join(REF_DIR, acc + ".isescan.csv")):
+        # ISEScan writes no table when it finds no IS elements (common for phages)
+        if not os.path.exists(os.path.join(REF_DIR, acc + ".isescan.csv")) and r["n_mobile_element"] != "0":
             problems.append(f"{where}: {REF_DIR}/{acc}.isescan.csv (the ISEScan table) not found")
 
     status, n = r["status"], r["n_residual"]
     if status not in STATUSES:
         problems.append(f"{where}: status '{status}' is not one of {sorted(STATUSES)}")
-    if n and not n.isdigit():
-        problems.append(f"{where}: n_residual '{n}' is not a count")
+    for col in ("n_residual", "n_unassigned_jc", "n_unassigned_mc"):
+        if r[col] and not r[col].isdigit():
+            problems.append(f"{where}: {col} '{r[col]}' is not a count")
     if status == "pending":
         pending.append(f"{where}: " + ("no reference built yet" if not r["file"] else "breseq not run yet"))
     elif status == "clean":

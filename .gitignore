@@ -9,3 +9,6 @@ __pycache__/
 
 # conda environment, created from environment.yml with --prefix=$PWD/env
 env/*
+
+# lock taken while assemblies.csv is updated
+assemblies.csv.lock
