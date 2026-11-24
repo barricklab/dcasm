@@ -39,7 +39,7 @@ REF_DIR = "references"
 BUILD_DIR = "build"
 CSV_PATH = "assemblies.csv"
 # Every column of assemblies.csv, in order. check_repo.py reads the same list.
-PAIR_FIELDS = ["accession", "organism", "strain", "biosample", "bioproject", "runs", "read_types",
+PAIR_FIELDS = ["accession", "group", "assembly_type", "organism", "strain", "biosample", "bioproject", "runs", "read_types",
                "sra_source", "sequencing_tech", "assembler"]
 BUILD_FIELDS = ["file", "n_sequences", "seq_ids", "genome_size", "source_sha256", "isescan_version",
                 "fraggenescan_version", "breseq_version", "n_mobile_element", "n_repeat_region",

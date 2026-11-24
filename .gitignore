@@ -6,3 +6,6 @@ build/
 
 __pycache__/
 .DS_Store
+
+# conda environment, created from environment.yml with --prefix=$PWD/env
+env/*

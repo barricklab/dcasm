@@ -1,0 +1,16 @@
+name: dcasm
+channels:
+  - conda-forge
+  - bioconda
+# Create inside the repository root, as breseq does with its dev environment:
+#   conda env create -f environment.yml --prefix=$PWD/env
+#   conda run -p $PWD/env <command>
+# brefito (which runs breseq and ISEScan for bin/make_reference.py) has its own environment and
+# is not installed here.
+dependencies:
+# Interpreter for bin/*.py, which use only the standard library.
+  - python=3.14
+# NCBI Datasets CLI (datasets, dataformat), used by bin/find_assemblies.py to pull assembly records.
+#  => Pinned: older builds cannot parse the reports NCBI now returns (16.15 rejects the DOMAIN
+#     taxonomic rank), so the version is what decides whether the pull works at all.
+  - ncbi-datasets-cli=18.41.1

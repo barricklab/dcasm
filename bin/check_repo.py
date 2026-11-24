@@ -3,8 +3,10 @@
 
 Checks:
   * assemblies.csv has the expected columns, and one row per GenBank assembly (GCA_...)
+  * group is bacteria, archaea or phage; assembly_type is illumina-ont, illumina-pacbio or
+    illumina-only
   * biosample is a BioSample accession (SAMN/SAMEA/SAMD), runs are SRA run accessions, read_types
-    are ones brefito supports, sra_source is 'reads', 'mapped-bam' or empty
+    gives one type per run, sra_source is 'reads', 'mapped-bam' or empty
   * a row with a file has references/<accession>.isescan.gbk.gz and its ISEScan table on disk, and
     every file in references/ has a row
   * status is pending, clean, residual or rejected; a clean row has n_residual 0 and reads that were
@@ -26,7 +28,10 @@ PRIVATE = re.compile(r"BarrickLab-Private|BarrickLab-Public|/scratch/|corral|ute
 ACCESSION_RE = re.compile(r"^GCA_\d+\.\d+$")
 BIOSAMPLE_RE = re.compile(r"^SAM(N|EA|D)\d+$")
 RUN_RE = re.compile(r"^[SED]RR\d+$")
-READ_TYPES = {"illumina-PE", "illumina-SE", "nanopore"}
+# pacbio runs are recorded as part of the pair but brefito cannot use them, so breseq is run without them
+READ_TYPES = {"illumina-PE", "illumina-SE", "nanopore", "pacbio"}
+GROUPS = {"bacteria", "archaea", "phage"}
+ASSEMBLY_TYPES = {"illumina-ont", "illumina-pacbio", "illumina-only"}
 SRA_SOURCES = {"", "reads", "mapped-bam"}
 STATUSES = {"pending", "clean", "residual", "rejected"}
 
@@ -41,9 +46,16 @@ def check_row(r, problems, pending):
     for run in r["runs"].split():
         if not RUN_RE.match(run):
             problems.append(f"{where}: run {run} is not an SRA run accession")
-    for t in r["read_types"].split():
+    types = r["read_types"].split()
+    for t in types:
         if t not in READ_TYPES:
             problems.append(f"{where}: read type {t} is not one of {sorted(READ_TYPES)}")
+    if types and len(types) != len(r["runs"].split()):
+        problems.append(f"{where}: read_types must give one type per run")
+    if r["group"] not in GROUPS:
+        problems.append(f"{where}: group '{r['group']}' is not one of {sorted(GROUPS)}")
+    if r["assembly_type"] not in ASSEMBLY_TYPES:
+        problems.append(f"{where}: assembly_type '{r['assembly_type']}' is not one of {sorted(ASSEMBLY_TYPES)}")
     if r["sra_source"] not in SRA_SOURCES:
         problems.append(f"{where}: sra_source '{r['sra_source']}' is not 'reads', 'mapped-bam' or empty")
     if any(PRIVATE.search(v or "") for v in r.values()):

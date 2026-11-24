@@ -13,9 +13,24 @@ assembly, anything else breseq reports is an error, and anything it misses is a 
 Sister repository: [dcamp](https://github.com/barricklab/dcamp), curated mutation predictions for
 published evolution experiments.
 
+## Setup
+
+The tools run in a conda environment created inside the repository root from `environment.yml`
+(gitignored as `env/`):
+
+```bash
+conda env create -f environment.yml --prefix=$PWD/env
+conda run -p $PWD/env bin/check_repo.py      # or: conda activate $PWD/env
+```
+
+It holds Python and the NCBI Datasets CLI. brefito, which `bin/make_reference.py` uses to run ISEScan
+and breseq, keeps its own environment (`~/miniconda3/envs/brefito`).
+
 ## Layout
 
 * `assemblies.csv`: one row per assembly. Its columns are described below.
+* `candidates.csv`: the assemblies `bin/find_assemblies.py` considered, with the stats it judged them
+  on, whether each was `selected`, and the `drop_reason` of each it set aside.
 * `references/`: the committed references. `<accession>.isescan.gbk.gz` is the GenBank assembly with
   ISEScan's IS element annotations added, and `<accession>.isescan.csv` is ISEScan's table of what it
   found. Other projects can use these files by their raw URLs.
@@ -31,10 +46,12 @@ everything about a pair, and brefito sample sheets are written into `build/<acce
 | Columns | Contents |
 | --- | --- |
 | `accession` | GenBank assembly accession (`GCA_…`), one row per assembly |
+| `group` | `bacteria`, `archaea` or `phage` |
+| `assembly_type` | `illumina-ont` (Illumina + Oxford Nanopore hybrid), `illumina-pacbio` (Illumina + PacBio hybrid) or `illumina-only` |
 | `organism`, `strain` | from the assembly record |
 | `biosample`, `bioproject` | the BioSample the assembly was built from and its BioProject |
 | `runs` | the SRA runs (`SRR`/`ERR`/`DRR`, space-separated) used to build the assembly, all from that BioSample |
-| `read_types` | brefito read types of those runs: `illumina-PE`, `illumina-SE`, `nanopore` |
+| `read_types` | one type per run, in the same order: the brefito types `illumina-PE`, `illumina-SE`, `nanopore`, or `pacbio` (recorded, but brefito cannot use PacBio runs, so breseq is run without them) |
 | `sra_source` | `reads`, or `mapped-bam` if the SRA loaded the runs from mapped BAM files (see Conventions) |
 | `sequencing_tech`, `assembler` | as given in the NCBI assembly report |
 | `file` … `command` | how the committed reference was built, written by `bin/make_reference.py`: file name, sequence count and ids, genome size, SHA-256 of the GenBank download, ISEScan / FragGeneScan / breseq versions, `mobile_element` and `repeat_region` feature counts, date and command |
@@ -53,12 +70,47 @@ everything about a pair, and brefito sample sheets are written into `build/<acce
   with those versions instead of being regenerated for each analysis. The committed file says in each
   record's `COMMENT` that its annotations differ from GenBank's. Its sequence and sequence ids are
   GenBank's.
-* Reads are public SRA/ENA runs only, Illumina or Nanopore, and must be the runs used to build the
-  assembly: runs of the assembly's own BioSample.
+* Reads are public runs in NCBI's SRA, the archive brefito downloads `sra://` runs from with the SRA
+  Toolkit (`vdb-dump` to check the layout, `fastq-dump` to dump the reads). They must be the runs used
+  to build the assembly: runs of the assembly's own BioSample, on the platforms its sequencing
+  technology names.
 * Mapped-BAM uploads can't be `clean`. Some submitters deposit the BAM file from their own pipeline in
   place of the raw reads. Reads that pipeline didn't keep are missing (often those inside repeats), so
   the absence of predictions proves nothing.
 * `clean` requires `n_residual` = 0, `sra_source` = `reads`, a committed reference, and listed runs.
+
+## Finding assemblies
+
+`bin/find_assemblies.py` builds the candidate list in steps, each caching its results in `.cache/`:
+
+```bash
+bin/find_assemblies.py fetch     # NCBI Datasets records of complete GenBank assemblies, per group
+bin/find_assemblies.py screen    # assembly filters, assembly type, genus and family
+bin/find_assemblies.py reads     # each BioSample's SRA runs, read filters, mapped-BAM check
+bin/find_assemblies.py select    # diverse pick into candidates.csv
+bin/find_assemblies.py add       # selected candidates -> assemblies.csv as pending rows
+```
+
+`--group bacteria|archaea|phage` limits a step to one group.
+
+* **Assembly filters.** The assembly must be GenBank, current, Complete Genome and not flagged
+  atypical. It must have no gaps, one contig per replicon and a BioSample. Bacteria need CheckM
+  completeness ≥ 98% and contamination ≤ 2%, plus an annotation; archaea need ≥ 95% and ≤ 3%, because
+  CheckM's archaeal marker sets score many closed genomes lower. The assembly's sequencing technology
+  must name Illumina plus at most one of Nanopore or PacBio. Any other platform (454, Ion Torrent,
+  MGI/BGI, Sanger, ...) drops it.
+* **Read filters.** Each BioSample's runs are read from the SRA. The assemblies of each genus and
+  assembly type are looked up best first, until 2 pass or 10 have been tried, because most
+  BioSamples have no reads in the SRA at all. It needs public Illumina WGS runs: at most 4 of them, with at
+  least 50-fold coverage and reads of at least 100 bp on average. A hybrid also needs its Nanopore or
+  PacBio run, and an Illumina-only assembly must have no long-read runs. Runs loaded from mapped BAM
+  files are dropped.
+* **Selection.** At most one assembly is taken per genus, filling a quota for each group and assembly
+  type. The quotas are for the final set, and 1.5 times as many are picked, since some pairs will have
+  residual mutations. Each pick favours whatever is least represented so far: family, GC%, genome
+  size, replicon count, Illumina instrument, assembler and release year. Ties go to coverage, read
+  length, CheckM and recency, then to the accession, so the same caches always give the same
+  candidates.csv. `--quota bacteria:illumina-ont=60` changes one quota.
 
 ## Adding an assembly
 
@@ -69,8 +121,8 @@ everything about a pair, and brefito sample sheets are written into `build/<acce
    bin/make_reference.py GCA_001683415.1
    ```
 
-2. Fill in the row's `biosample`, `bioproject`, `runs`, `read_types`, `sra_source`, `sequencing_tech`
-   and `assembler`.
+2. Fill in the row's pair columns, or let `bin/find_assemblies.py add` write the row first. A row
+   made by hand gets `sra_source` from `bin/sra_source.py <accession>`.
 3. Run breseq with the reads against the committed reference, and record `n_residual` and `status`.
    (A driver for this step is still to come.)
 4. Check everything:
@@ -87,4 +139,7 @@ everything about a pair, and brefito sample sheets are written into `build/<acce
   assembly's `assemblies.csv` row and keeps the rest of the row. `--force` rebuilds a reference that
   already exists, `--list` shows what is in `references/`, and `--keep-build` keeps `build/<accession>/`
   for inspection.
+* `bin/find_assemblies.py`: finds and selects candidate pairs (see Finding assemblies).
+* `bin/sra_source.py <accession>... | --all`: looks up each row's runs at NCBI and records in
+  `sra_source` whether they were loaded from mapped BAM files. Run records are cached in `.cache/`.
 * `bin/check_repo.py`: checks the conventions above and lists rows still `pending`.
