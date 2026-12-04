@@ -1,12 +1,14 @@
 name: dcasm
 channels:
+  - https://barricklab.github.io/conda/
   - conda-forge
   - bioconda
 # Create inside the repository root, as breseq does with its dev environment:
 #   conda env create -f environment.yml --prefix=$PWD/env
 #   conda run -p $PWD/env <command>
-# brefito (which runs breseq and ISEScan for bin/make_reference.py) has its own environment and
-# is not installed here.
+# brefito (which runs ISEScan for bin/make_reference.py, and breseq on each test's reads) has its
+# own environment and is not installed here: the breseq builds that called each test's mutations
+# are recorded per test in assemblies.csv (test_breseq_version).
 dependencies:
 # Interpreter for bin/*.py, which use only the standard library.
   - python=3.14
@@ -14,3 +16,19 @@ dependencies:
 #  => Pinned: older builds cannot parse the reports NCBI now returns (16.15 rejects the DOMAIN
 #     taxonomic rank), so the version is what decides whether the pull works at all.
   - ncbi-datasets-cli=18.41.1
+# breseq (CONVERT-REFERENCE, gdtools APPLY), used by bin/dcasm build to build the references from
+# the NCBI downloads (releases genbank_<n>), the ISEScan tables and the correction GenomeDiffs.
+#  => Pinned: this build is what the references are made with. e052f4de (0.40.1.dev553) is the
+#     first that writes GenBank features without breseq's internal keys and empty values; it gives
+#     the same sequences and features as the builds the tests ran on. Change the pin only together
+#     with a rebuild that is checked against the references (see MAINTAINER.md).
+  - breseq-prerelease=0.40.1.dev553+ge052f4de
+# pip, for packages that are only on PyPI.
+  - pip
+  - pip:
+# genomediff (barricklab/genomediff-python): reads and writes GenomeDiff files, used by
+# bin/residuals.py to clean breseq output down to the evidence it did not reject.
+#  => Pinned to the 0.4.3 release commit on GitHub. PyPI has only 0.4.1, which cannot read the
+#     DP/MP/PD evidence breseq 0.50 writes and writes the positional fields of every entry in
+#     the wrong (sorted) order. Its field tables are kept in sync with breseq by hand.
+    - genomediff @ git+https://github.com/barricklab/genomediff-python.git@b60775963f3f79ef24a321dd659020dce60442b5

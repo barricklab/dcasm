@@ -12,3 +12,9 @@ env/*
 
 # lock taken while assemblies.csv is updated
 assemblies.csv.lock
+
+# GenBank files are not in git: the NCBI downloads are release assets (genbank_<n>, see USER.md) and
+# the references are built from them with bin/dcasm build
+dcasm/genbank/
+dcasm/isescan/*.gbk.gz
+dcasm/reference/

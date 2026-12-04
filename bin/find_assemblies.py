@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Find complete GenBank assemblies, with the SRA reads they were built from, to add to dcasm.
 
-The goal is a taxonomically diverse set covering bacteria, archaea and phages and three kinds of
-assembly: Illumina + Oxford Nanopore hybrids, Illumina + PacBio hybrids, and Illumina-only. Each step
+The goal is a taxonomically diverse set covering bacteria, archaea and phages and five kinds of
+assembly: Illumina + Oxford Nanopore hybrids, Illumina + PacBio hybrids, Illumina-only, and long-read-only
+assemblies from accurate reads: PacBio HiFi (pacbio-only) or nanopore HAC/SUP (nanopore-only). Each step
 reads what the step before it cached in .cache/, so a step can be rerun on its own:
 
   bin/find_assemblies.py fetch  [--group archaea]   # NCBI Datasets records for complete assemblies
@@ -10,24 +11,30 @@ reads what the step before it cached in .cache/, so a step can be rerun on its o
   bin/find_assemblies.py reads  [--group archaea]   # SRA runs of each BioSample, read filters
   bin/find_assemblies.py select                     # diversity pick, written to candidates.csv
   bin/find_assemblies.py add                        # selected candidates -> assemblies.csv (pending)
+  bin/find_assemblies.py promote                    # replace failed picks with reserves, then add
 
 Without --group a step works on all three groups.
 
 screen keeps an assembly that is GenBank, current, Complete Genome and not atypical; has no gaps and
 one contig per replicon; has a BioSample; (bacteria and archaea) has CheckM completeness >= 98% and
 contamination <= 2% (archaea: >= 95% and <= 3%) and an annotation; and whose sequencing technology
-names Illumina plus at most one of Nanopore or PacBio and nothing else (454, Ion Torrent, MGI/BGI,
-Sanger, ... are dropped).
+names Illumina plus at most one of Nanopore or PacBio, or Nanopore or PacBio alone, and nothing else
+(454, Ion Torrent, MGI/BGI, Sanger, ... are dropped).
 
 reads looks up each genus's assemblies best first, in rounds, until PER_GENUS of them pass or
 MAX_TRIES_PER_GENUS have been tried (so NCBI is asked about thousands of BioSamples, not tens of
 thousands, without losing a genus whose best assemblies were deposited without reads). It reads each BioSample's runs from NCBI's SRA, the
 archive brefito downloads `sra://` runs from with the SRA Toolkit (vdb-dump, fastq-dump), and
-requires them to bear out the sequencing technology: public Illumina WGS runs (at most 4, at least
+requires them to bear out the sequencing technology: public Illumina WGS runs that are not mate-pair
+libraries (by name, protocol or a nominal insert of 2 kb or more; at most 4, at least
 50-fold coverage, reads of at least 100 bp on average), plus a Nanopore run for an Illumina + Nanopore
 hybrid or a PacBio run for an Illumina + PacBio hybrid, and no long-read runs for an Illumina-only
-assembly. The same SRA records show which runs were loaded from mapped BAM files (see
-bin/sra_source.py), and those are dropped too.
+assembly. A long-read-only assembly needs public runs of its long-read platform (at most 4, 50- to
+1000-fold coverage, and for PacBio a HiFi-capable instrument: Sequel II/IIe or Revio), whose reads
+are accurate enough to test on their own: a sample of each run is measured (bin/read_quality.py),
+and the median read quality must be at least Q20 for PacBio (HiFi) or Q18 for nanopore (HAC/SUP).
+The same SRA records show which runs were loaded from mapped BAM files (see bin/sra_source.py), and
+those are dropped too.
 
 select takes at most one assembly per genus and MAX_PER_BIOPROJECT per BioProject, filling a quota for each group and assembly type
 (--quota group:type=N changes one). The quotas are for the final set; select picks SHORTLIST_FACTOR
@@ -53,7 +60,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from make_reference import CSV_PATH, csv_lock, csv_rows, write_csv  # noqa: E402
+from make_reference import CSV_PATH, TEST_COVERAGE, choose_test_run, csv_lock, csv_rows, runs_for_test, write_csv  # noqa: E402
 import sra_source  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -72,13 +79,23 @@ MIN_BIOLOGICAL_READ = 30   # mean length (bp) below which a read of a spot is te
 # NCBI taxa pulled for each group. Phages: Caudoviricetes (tailed dsDNA phages), Microviridae,
 # Inoviridae and Tectiviridae.
 GROUPS = {"bacteria": ["2"], "archaea": ["2157"], "phage": ["2731619", "10841", "10860", "10656"]}
-TYPES = ["illumina-ont", "illumina-pacbio", "illumina-only"]
-# Quotas for the final set of clean pairs; select picks SHORTLIST_FACTOR times as many.
+TYPES = ["illumina-nanopore", "illumina-pacbio", "illumina-only", "pacbio-only", "nanopore-only"]
+LONG_ONLY = {"pacbio-only", "nanopore-only"}
+# Quotas for the final set of clean pairs (the first round's); select picks --shortlist times as many.
+# The long-read-only types came later, so they default to 0: give them with --quota.
 QUOTAS = {
-    "bacteria": {"illumina-ont": 60, "illumina-pacbio": 50, "illumina-only": 40},
-    "archaea": {"illumina-ont": 8, "illumina-pacbio": 7, "illumina-only": 5},
-    "phage": {"illumina-ont": 10, "illumina-pacbio": 5, "illumina-only": 15},
+    "bacteria": {"illumina-nanopore": 60, "illumina-pacbio": 50, "illumina-only": 40},
+    "archaea": {"illumina-nanopore": 8, "illumina-pacbio": 7, "illumina-only": 5},
+    "phage": {"illumina-nanopore": 10, "illumina-pacbio": 5, "illumina-only": 15},
 }
+for _q in QUOTAS.values():
+    _q.update({t: 0 for t in LONG_ONLY})
+MAX_LONG_RUNS = 4
+# Long-read-only assemblies are tested on their own long reads, so these must be accurate: PacBio
+# HiFi (CCS) from a Sequel II/IIe or Revio, or nanopore reads basecalled with an accurate model. The
+# median read quality of a sample of each run (bin/read_quality.py) decides.
+HIFI_INSTRUMENTS = re.compile(r"sequel ii|sequel 2|revio|vega", re.I)
+MIN_READ_Q = {"pacbio-only": 20.0, "nanopore-only": 18.0}
 SHORTLIST_FACTOR = 1.5
 # reads looks a genus's assemblies up best first, in rounds, until PER_GENUS of them pass or
 # MAX_TRIES_PER_GENUS have been tried: most BioSamples have no reads in the SRA at all, so a fixed
@@ -92,6 +109,10 @@ MAX_PER_BIOPROJECT = 3      # picks from any one BioProject, so that no single s
 CHECKM_LIMITS = {"bacteria": (98.0, 2.0), "archaea": (95.0, 3.0)}
 MAX_ILLUMINA_RUNS = 4
 MIN_COVERAGE, MIN_READ_LENGTH = 50.0, 100.0
+# Runs are downloaded whole before breseq subsamples them, so a very deep run costs its full size
+# in disk and download time for no benefit; bacteria and archaea above this nominal coverage are
+# dropped. Phages are exempt: their genomes are small, so even very deep runs are only a few Gb.
+MAX_COVERAGE = 1000.0
 
 ILLUMINA = re.compile(r"illumina|miseq|miniseq|hiseq|nextseq|novaseq|iseq|genome analy[sz]er|\bgaii|solexa", re.I)
 ONT = re.compile(r"nanopore|minion|gridion|promethion|flongle|\bont\b", re.I)
@@ -120,8 +141,9 @@ CANDIDATE_FIELDS = [
     "accession", "group", "assembly_type", "organism", "strain", "family", "genus", "host", "taxid", "biosample",
     "bioproject", "release_date", "genome_size", "n_replicons", "gc_percent", "checkm_completeness",
     "checkm_contamination", "sequencing_tech", "assembly_method", "assembler", "illumina_instrument",
-    "illumina_coverage", "illumina_read_length", "long_read_platform", "runs", "read_types",
-    "sra_source", "score", "selected", "drop_reason",
+    "illumina_coverage", "illumina_read_length", "long_read_platform", "long_read_coverage", "long_read_q", "test_run",
+    "runs", "read_types",
+    "sra_source", "score", "selected", "pick", "quota", "drop_reason",
 ]
 
 
@@ -189,11 +211,15 @@ def assembly_type(tech):
     if OTHER.search(tech):
         return None, "other_platform"
     ill, ont, pb = bool(ILLUMINA.search(tech)), bool(ONT.search(tech)), bool(PACBIO.search(tech))
-    if not ill:
-        return None, "no_illumina"
     if ont and pb:
-        return None, "illumina_ont_and_pacbio"
-    return ("illumina-ont" if ont else "illumina-pacbio" if pb else "illumina-only"), None
+        return None, "ont_and_pacbio"
+    if not ill:
+        if pb:
+            return "pacbio-only", None
+        if ont:
+            return "nanopore-only", None
+        return None, "no_illumina"
+    return ("illumina-nanopore" if ont else "illumina-pacbio" if pb else "illumina-only"), None
 
 
 def phage_host(organism):
@@ -426,6 +452,11 @@ def parse_sra_packages(xml):
                 "run_accession": run.get("accession", ""), "biosample": biosample,
                 "instrument_platform": platform, "instrument_model": model,
                 "library_layout": layout,
+                # mate-pair libraries are deposited as PAIRED WGS too; their name, protocol or
+                # nominal insert size usually says so (mate_pair below)
+                "library_name": lib.findtext("LIBRARY_NAME", "") if lib is not None else "",
+                "library_protocol": (lib.findtext("LIBRARY_CONSTRUCTION_PROTOCOL", "") or "")[:300] if lib is not None else "",
+                "nominal_length": (layout_el[0].get("NOMINAL_LENGTH", "") if layout_el is not None and len(layout_el) else ""),
                 "library_strategy": lib.findtext("LIBRARY_STRATEGY", "") if lib is not None else "",
                 "library_source": lib.findtext("LIBRARY_SOURCE", "") if lib is not None else "",
                 "read_count": run.get("total_spots", ""), "base_count": run.get("total_bases", ""),
@@ -447,7 +478,7 @@ def sra_runs(biosamples):
     source_cache = sra_source.load_cache()
     # entries cached before per-read statistics were kept are looked up again
     todo = sorted(b for b in set(biosamples)
-                  if b not in cache or any("biological_reads" not in r for r in cache[b]))
+                  if b not in cache or any("biological_reads" not in r or "library_name" not in r for r in cache[b]))
     for i in range(0, len(todo), SRA_BATCH):
         batch = todo[i:i + SRA_BATCH]
         text = ncbi("esearch.fcgi", {"db": "sra", "retmode": "json", "retmax": 10000,
@@ -481,6 +512,21 @@ def sra_runs(biosamples):
     return cache
 
 
+MATE_PAIR = re.compile(r"mate[ _-]?pair|\bLMP\b|_LMP\b|\bMP\b|_MP\b|jumping", re.I)
+MATE_PAIR_INSERT = 2000   # a nominal insert this long is a mate-pair (long-insert) library
+
+
+def mate_pair(run):
+    """Whether an Illumina run looks like a mate-pair library, from its record: breseq cannot use its
+    reads as ordinary pairs (inserts of several kb, reads across a circularization junction)."""
+    text = " ".join(str(run.get(k, "")) for k in ("library_name", "library_protocol"))
+    try:
+        insert = float(run.get("nominal_length") or 0)
+    except ValueError:
+        insert = 0
+    return bool(MATE_PAIR.search(text)) or insert >= MATE_PAIR_INSERT
+
+
 def paired(run):
     """Whether an Illumina run really is paired: its reads, or else its declared layout."""
     if run.get("biological_reads") in (1, 2):
@@ -493,22 +539,62 @@ def read_length(run):
     return bases / (reads * (2 if paired(run) else 1)) if reads else 0.0
 
 
+def judge_long_only(c, runs, ont, pacbio):
+    """judge_reads for a long-read-only assembly: its long-read runs alone. The read quality is
+    judged afterwards (judge_read_quality), since it needs a sample of each run's reads."""
+    long_runs = sorted(pacbio if c["assembly_type"] == "pacbio-only" else ont, key=lambda r: r["run_accession"])
+    c["runs"] = " ".join(r["run_accession"] for r in long_runs)
+    c["read_types"] = " ".join("pacbio" if c["assembly_type"] == "pacbio-only" else "nanopore" for _ in long_runs)
+    best = max(long_runs, key=lambda r: (min(number(r["base_count"]) / c["genome_size"], TEST_COVERAGE)
+                                          if c["genome_size"] else 0, r["run_accession"])) if long_runs else None
+    c["test_run"] = best["run_accession"] if best else ""
+    bases = number(best["base_count"]) if best else 0
+    c["long_read_coverage"] = round(bases / c["genome_size"], 1) if c["genome_size"] else 0.0
+    c["illumina_coverage"] = c["illumina_read_length"] = 0.0
+    c["illumina_instrument"] = ""
+    c["long_read_platform"] = " ".join(sorted({r["instrument_model"] for r in long_runs}))
+    c["score"] = round(min(c["long_read_coverage"], 200) / 200 + checkm_term(c) + year_term(c), 4)
+    if not runs:
+        return "no_public_sra_runs"
+    if not long_runs:
+        return "no_pacbio_run" if c["assembly_type"] == "pacbio-only" else "no_nanopore_run"
+    if len(long_runs) > MAX_LONG_RUNS:
+        return "too_many_long_runs"
+    if c["assembly_type"] == "pacbio-only" and not all(HIFI_INSTRUMENTS.search(r["instrument_model"]) for r in long_runs):
+        return "not_hifi_instrument"
+    if any(int(r.get("biological_reads") or 1) > 1 for r in long_runs):
+        return "long_runs_with_paired_spots"
+    if c["long_read_coverage"] < MIN_COVERAGE:
+        return "low_long_read_coverage"
+    if c["long_read_coverage"] > MAX_COVERAGE and c["group"] != "phage":
+        return "high_long_read_coverage"
+    return ""
+
+
 def judge_reads(c, runs):
     """Fill c's read columns from its BioSample's runs; return a drop reason or ''."""
     runs = [r for r in runs if r["is_public"] and r["library_source"] == "GENOMIC"]
-    illumina = [r for r in runs if r["instrument_platform"] == "ILLUMINA" and r["library_strategy"] == "WGS"]
+    illumina = [r for r in runs if r["instrument_platform"] == "ILLUMINA" and r["library_strategy"] == "WGS"
+                and not mate_pair(r)]
     ont = [r for r in runs if r["instrument_platform"] == "OXFORD_NANOPORE"]
     pacbio = [r for r in runs if r["instrument_platform"] == "PACBIO_SMRT"]
-    long_runs = ont if c["assembly_type"] == "illumina-ont" else pacbio if c["assembly_type"] == "illumina-pacbio" else []
+    if c["assembly_type"] in LONG_ONLY:
+        return judge_long_only(c, runs, ont, pacbio)
+    long_runs = ont if c["assembly_type"] == "illumina-nanopore" else pacbio if c["assembly_type"] == "illumina-pacbio" else []
     used = sorted(illumina, key=lambda r: r["run_accession"]) + sorted(long_runs, key=lambda r: r["run_accession"])
     c["runs"] = " ".join(r["run_accession"] for r in used)
     c["read_types"] = " ".join(
         ("illumina-PE" if paired(r) else "illumina-SE") if r["instrument_platform"] == "ILLUMINA"
         else "nanopore" if r["instrument_platform"] == "OXFORD_NANOPORE" else "pacbio" for r in used)
-    bases = sum(number(r["base_count"]) for r in illumina)
+    # a test uses one run (make_reference.choose_test_run), so the candidate is judged on that run
+    records = {r["run_accession"]: r for r in illumina}
+    best = choose_test_run({"genome_size": c["genome_size"]}, "illumina", [r["run_accession"] for r in illumina],
+                           records) if illumina else ""
+    c["test_run"] = best
+    chosen = [records[best]] if best else []
+    bases = sum(number(r["base_count"]) for r in chosen)
     c["illumina_coverage"] = round(bases / c["genome_size"], 1) if c["genome_size"] else 0.0
-    lengths = [(read_length(r), number(r["base_count"])) for r in illumina]
-    c["illumina_read_length"] = round(sum(l * b for l, b in lengths) / bases, 1) if bases else 0.0
+    c["illumina_read_length"] = round(read_length(chosen[0]), 1) if chosen else 0.0
     c["illumina_instrument"] = " ".join(sorted({first_match(r["instrument_model"], INSTRUMENTS) for r in illumina}))
     c["long_read_platform"] = " ".join(sorted({r["instrument_model"] for r in long_runs}))
     c["score"] = round(min(c["illumina_coverage"], 200) / 200 + min(c["illumina_read_length"], 250) / 250
@@ -519,7 +605,7 @@ def judge_reads(c, runs):
         return "no_illumina_wgs_runs"
     if len(illumina) > MAX_ILLUMINA_RUNS:
         return "too_many_illumina_runs"
-    if c["assembly_type"] == "illumina-ont" and not ont:
+    if c["assembly_type"] == "illumina-nanopore" and not ont:
         return "no_nanopore_run"
     if c["assembly_type"] == "illumina-pacbio" and not pacbio:
         return "no_pacbio_run"
@@ -527,6 +613,8 @@ def judge_reads(c, runs):
         return "long_read_runs_present"
     if c["illumina_coverage"] < MIN_COVERAGE:
         return "low_illumina_coverage"
+    if c["illumina_coverage"] > MAX_COVERAGE and c["group"] != "phage":
+        return "high_illumina_coverage"
     if c["illumina_read_length"] < MIN_READ_LENGTH:
         return "short_illumina_reads"
     return ""
@@ -541,6 +629,45 @@ def judge(c, runs):
     c["sra_source"] = (sra_source.MAPPED if mapped else sra_source.READS) if used else ""
     if not c["drop_reason"] and mapped:
         c["drop_reason"] = "mapped_bam"
+
+
+def judge_read_quality(cands, records):
+    """Measure the long reads of the long-read-only candidates still in the running and drop those
+    whose reads are not accurate enough to test on their own (MIN_READ_Q). Samples are cached in
+    bin/read_quality.py's cache."""
+    import read_quality
+    todo = [c for c in cands if c["assembly_type"] in LONG_ONLY and not c["drop_reason"]]
+    if not todo:
+        return
+    cache = load_json(read_quality.CACHE, {})
+    runs = sorted({run for c in todo for run in c["runs"].split() if run not in cache})
+    if runs:
+        exe = read_quality.fastq_dump()
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            for run, res in zip(runs, pool.map(lambda r: read_quality.measure(r, 4000, exe), runs)):
+                cache[run] = res
+        save_json(read_quality.CACHE, cache)
+    for c in todo:
+        qs = []
+        for run in c["runs"].split():
+            bad = read_quality.not_long_reads(run, records)
+            q = cache.get(run, {}).get("median_read_q")
+            if bad or q is None:
+                c["drop_reason"] = "not_long_reads" if bad else "read_quality_not_measured"
+                break
+            qs.append(q)
+        else:
+            # the test's run: the most coverage up to TEST_COVERAGE, then the better read quality
+            runs = c["runs"].split()
+            cov = {x["run_accession"]: number(x["base_count"]) / c["genome_size"] for x in records.values()
+                   if x["run_accession"] in runs and c["genome_size"]}
+            c["test_run"] = max(runs, key=lambda r: (round(min(cov.get(r, 0), TEST_COVERAGE)),
+                                                     cache.get(r, {}).get("median_read_q") or 0, r))
+            c["long_read_q"] = cache.get(c["test_run"], {}).get("median_read_q") or min(qs)
+            c["score"] = round(c["score"] + min(c["long_read_q"], 30) / 30, 4)
+            if c["long_read_q"] < MIN_READ_Q[c["assembly_type"]]:
+                c["drop_reason"] = "low_read_quality"
 
 
 def cmd_reads(args):
@@ -569,6 +696,7 @@ def cmd_reads(args):
             runs = sra_runs(c["biosample"] for c in batch)
             for c in batch:
                 judge(c, runs)
+            judge_read_quality(batch, {x["run_accession"]: x for b in runs.values() for x in b})
             tried += batch
             print(f"  round {round_no + 1}: {len(batch)} BioSamples, "
                   f"{sum(not c['drop_reason'] for c in batch)} passed", flush=True)
@@ -593,7 +721,7 @@ def features(c):
         "gc": bin_label(float(c["gc_percent"] or 0), GC_BINS),
         "size": bin_label(c["genome_size"], edges, "{:.3g}"),
         "replicons": "1" if c["n_replicons"] == 1 else "2" if c["n_replicons"] == 2 else "3+",
-        "instrument": c["illumina_instrument"],
+        "instrument": c["illumina_instrument"] or c.get("long_read_platform", ""),
         "assembler": c["assembler"],
         "year": next((label for last, label in YEAR_BINS if c["year"] <= last), "2025+"),
     }
@@ -604,7 +732,7 @@ def parse_quotas(overrides):
     for o in overrides or []:
         m = re.match(r"^(\w+):([\w-]+)=(\d+)$", o)
         if not m or m.group(1) not in quotas or m.group(2) not in TYPES:
-            sys.exit(f"--quota {o}: expected group:type=N, e.g. bacteria:illumina-ont=60")
+            sys.exit(f"--quota {o}: expected group:type=N, e.g. bacteria:illumina-nanopore=60")
         quotas[m.group(1)][m.group(2)] = int(m.group(3))
     return quotas
 
@@ -656,17 +784,41 @@ def pick_group(cands, targets, seed, per_project):
     return picked
 
 
+def existing(args):
+    """(accessions already in assemblies.csv, genera that already have a clean test) for
+    --exclude-existing; genera come from the reads caches, which list every candidate ever judged."""
+    if not args.exclude_existing:
+        return set(), set()
+    rows = csv_rows()
+    accs = {r["accession"] for r in rows}
+    clean = {r["accession"] for r in rows if r["status"] == "clean"}
+    genus = {}
+    for group in GROUPS:
+        for c in load_json(reads_path(group), []) or []:
+            genus[c["accession"]] = (group, c["genus"])
+    return accs, {genus[a] for a in clean if a in genus}
+
+
 def cmd_select(args):
     quotas = parse_quotas(args.quota)
     rows, per_project = [], collections.Counter()
+    skip_accs, skip_genera = existing(args)
+    if args.exclude_existing:
+        print(f"excluding {len(skip_accs)} assemblies already in {CSV_PATH} and {len(skip_genera)} genera with a clean test")
     # the scarcest group first, so a BioProject at its cap is not filled by bacteria at their expense
     for group in sorted(groups_of(args), key=lambda g: ["archaea", "phage", "bacteria"].index(g)):
         cands = load_json(reads_path(group), None)
         if cands is None:
             print(f"{group}: no reads step yet, skipped")
             continue
-        ok = [c for c in cands if not c["drop_reason"]]
-        targets = {t: round(quotas[group][t] * SHORTLIST_FACTOR) for t in TYPES}
+        # the coverage limit is checked again here, so a lower MAX_COVERAGE applies to cached reads results
+        for c in cands:
+            cov = max(float(c.get("illumina_coverage") or 0), float(c.get("long_read_coverage") or 0))
+            if not c["drop_reason"] and group != "phage" and cov > MAX_COVERAGE:
+                c["drop_reason"] = "high_long_read_coverage" if c["assembly_type"] in LONG_ONLY else "high_illumina_coverage"
+        ok = [c for c in cands if not c["drop_reason"] and c["accession"] not in skip_accs
+              and (group, c["genus"]) not in skip_genera]
+        targets = {t: round(quotas[group][t] * args.shortlist) for t in TYPES}
         picked = pick_group(ok, targets, args.seed, per_project)
         chosen = {c["accession"] for p in picked.values() for c in p}
         print(f"\n{group}: picked {len(chosen)} of {sum(targets.values())} wanted")
@@ -679,41 +831,67 @@ def cmd_select(args):
             for k in ("gc", "size", "replicons", "instrument", "assembler", "year"):
                 spread = collections.Counter(f[k] for f in fs)
                 print(f"    {k:<10} " + ", ".join(f"{v} {n}" for v, n in sorted(spread.items())))
+        # Picks are made for --shortlist times the quota, in diversity order, but only the first quota
+        # of each stratum are selected for processing; the rest wait as reserves (promote).
+        rank = {}
+        for t in TYPES:
+            for i, c in enumerate(picked[t]):
+                rank[c["accession"]] = (i + 1, quotas[group][t])
         for c in cands:
-            c["selected"] = "yes" if c["accession"] in chosen else ""
+            pick, quota = rank.get(c["accession"], ("", ""))
+            c["pick"], c["quota"] = pick, quota
+            c["selected"] = ("yes" if pick <= quota else "reserve") if pick else ""
             rows.append(c)
     order = {g: i for i, g in enumerate(GROUPS)}
-    rows.sort(key=lambda c: (order[c["group"]], TYPES.index(c["assembly_type"]), c["selected"] != "yes",
-                             bool(c["drop_reason"]), c["genus"], c["accession"]))
+    rows.sort(key=lambda c: (order[c["group"]], TYPES.index(c["assembly_type"]), not c["selected"],
+                             c["pick"] if c["pick"] != "" else 10 ** 6, bool(c["drop_reason"]), c["genus"], c["accession"]))
     with open(CANDIDATES, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=CANDIDATE_FIELDS, lineterminator="\n", extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
-    print(f"\n{CANDIDATES}: {len(rows)} rows, {sum(c['selected'] == 'yes' for c in rows)} selected")
+    print(f"\n{CANDIDATES}: {len(rows)} rows, {sum(c['selected'] == 'yes' for c in rows)} selected, "
+          f"{sum(c['selected'] == 'reserve' for c in rows)} in reserve")
 
 
 # ---------------------------------------------------------------- add
 
 PAIR_COLUMNS = ["group", "assembly_type", "organism", "strain", "biosample", "bioproject", "runs",
-                "read_types", "sra_source", "sequencing_tech", "assembler"]
+                "read_types", "sequencing_tech", "assembler"]
 
 
 def pair_columns(c):
+    """The assembly's own columns, the same in each of its rows (one per test)."""
     return {"group": c["group"], "assembly_type": c["assembly_type"], "organism": c["organism"],
             "strain": c["strain"], "biosample": c["biosample"], "bioproject": c["bioproject"],
-            "runs": c["runs"], "read_types": c["read_types"], "sra_source": c["sra_source"],
+            "runs": c["runs"], "read_types": c["read_types"],
             "sequencing_tech": c["sequencing_tech"], "assembler": c["assembly_method"]}
+
+
+FIRST_TEST = {"pacbio-only": "pacbio-hifi", "nanopore-only": "nanopore-hac"}
+
+
+def first_test(c, cache):
+    """A new assembly's first test: its Illumina runs, or for a long-read-only assembly its long
+    reads (PacBio HiFi, or accurate nanopore reads, typed nanopore-hac)."""
+    row = pair_columns(c)
+    t = FIRST_TEST.get(c["assembly_type"], "illumina")
+    runs = [c["test_run"]] if c.get("test_run") else [choose_test_run(dict(row, genome_size=c.get("genome_size")), t)]
+    return dict(row, accession=c["accession"], test_reads=t, test_runs=" ".join(runs),
+                test_read_q=c.get("long_read_q", "") if t != "illumina" else "",
+                sra_source=sra_source.runs_source(runs, cache), status="pending")
 
 
 def cmd_add(args):
     """Bring assemblies.csv in line with the selection in candidates.csv.
 
-    New picks are added as pending rows. A row already there that is still selected has its pair
-    columns refreshed (a corrected read layout, say). A pending row that is no longer selected is
-    removed if no reference has been built for it; one with work done is kept, and listed."""
+    New picks are added as pending tests: Illumina, or long reads for a long-read-only assembly. The rows of an assembly already there that is
+    still selected have their pair columns refreshed (a corrected read layout, say). An assembly no
+    longer selected is removed if no reference has been built for it; one with work done is kept,
+    and listed."""
     if not os.path.exists(CANDIDATES):
         sys.exit(f"{CANDIDATES}: run select first")
     selected = {c["accession"]: c for c in csv.DictReader(open(CANDIDATES, newline="")) if c["selected"] == "yes"}
+    cache = sra_source.load_cache()
     with csv_lock():
         rows = csv_rows()
         have = {r["accession"] for r in rows}
@@ -726,7 +904,7 @@ def cmd_add(args):
                 new = pair_columns(c)
                 if any(r.get(k, "") != v for k, v in new.items()):
                     changed = [k for k, v in new.items() if r.get(k, "") != v]
-                    print(f"  {r['accession']}: refreshed {', '.join(changed)}")
+                    print(f"  {r['accession']} [{r['test_reads']}]: refreshed {', '.join(changed)}")
                     r.update(new)
                     refreshed += 1
                 out.append(r)
@@ -737,12 +915,41 @@ def cmd_add(args):
                 out.append(r)
         for acc, c in selected.items():
             if acc not in have:
-                out.append(dict(pair_columns(c), accession=acc, status="pending"))
+                out.append(first_test(dict(c, accession=acc), cache))
                 added += 1
         write_csv(out)
-    print(f"{CSV_PATH}: {added} added, {refreshed} refreshed, {len(removed)} removed (no longer selected)")
+    print(f"{CSV_PATH}: {added} added, {refreshed} rows refreshed, {len(set(removed))} removed (no longer selected)")
     if kept:
-        print(f"  no longer selected but kept, since work has been done on them: {' '.join(kept)}")
+        print(f"  no longer selected but kept, since work has been done on them: {' '.join(sorted(set(kept)))}")
+
+
+def cmd_promote(args):
+    """Top each stratum up from its reserves: for every selected pick that did not come out clean
+    (rejected, residual or low-coverage in all of its tests), the next reserve of the same group and
+    assembly type, in pick order, becomes selected. Run add afterwards."""
+    if not os.path.exists(CANDIDATES):
+        sys.exit(f"{CANDIDATES}: run select first")
+    cands = list(csv.DictReader(open(CANDIDATES, newline="")))
+    status = collections.defaultdict(set)
+    for r in csv_rows():
+        status[r["accession"]].add(r["status"])
+    promoted = []
+    for (group, t) in sorted({(c["group"], c["assembly_type"]) for c in cands if c["selected"]}):
+        stratum = sorted((c for c in cands if c["group"] == group and c["assembly_type"] == t and c["selected"]),
+                         key=lambda c: int(c["pick"]))
+        selected = [c for c in stratum if c["selected"] == "yes"]
+        quota = int(stratum[0]["quota"] or 0)
+        good = [c for c in selected if "clean" in status[c["accession"]] or "pending" in status[c["accession"]]
+                or not status[c["accession"]]]
+        need = max(0, quota - len(good)) if args.n is None else args.n
+        for c in [c for c in stratum if c["selected"] == "reserve"][:need]:
+            c["selected"] = "yes"
+            promoted.append(f"{c['accession']} ({group} {t} pick {c['pick']})")
+    with open(CANDIDATES, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=CANDIDATE_FIELDS, lineterminator="\n", extrasaction="ignore")
+        w.writeheader()
+        w.writerows(cands)
+    print(f"promoted {len(promoted)} reserve(s)" + (":\n  " + "\n  ".join(promoted) if promoted else ""))
 
 
 def main():
@@ -752,17 +959,24 @@ def main():
                            ("screen", cmd_screen, "apply the assembly filters"),
                            ("reads", cmd_reads, "look up and judge each BioSample's runs"),
                            ("select", cmd_select, "pick a diverse set into candidates.csv"),
-                           ("add", cmd_add, "add selected candidates to assemblies.csv")]:
+                           ("add", cmd_add, "add selected candidates to assemblies.csv"),
+                           ("promote", cmd_promote, "replace selected picks that failed with reserves")]:
         s = sub.add_parser(name, help=help)
         s.set_defaults(fn=fn)
-        if name != "add":
+        if name not in ("add", "promote"):
             s.add_argument("--group", choices=list(GROUPS), help="only this group")
+        if name == "promote":
+            s.add_argument("-n", type=int, help="promote this many per stratum instead of topping up to the quota")
         if name == "fetch":
             s.add_argument("--refresh", action="store_true", help="pull again even if cached")
         if name == "select":
             s.add_argument("--quota", action="append", metavar="GROUP:TYPE=N",
-                           help="final-set quota for one stratum, e.g. bacteria:illumina-ont=60")
+                           help="final-set quota for one stratum, e.g. bacteria:illumina-nanopore=60")
             s.add_argument("--seed", help="break remaining ties by a hash of this seed and the accession")
+            s.add_argument("--shortlist", type=float, default=SHORTLIST_FACTOR,
+                           help=f"pick this many times each quota (default {SHORTLIST_FACTOR})")
+            s.add_argument("--exclude-existing", action="store_true",
+                           help="skip assemblies already in assemblies.csv and genera that have a clean test there")
     args = p.parse_args()
     args.fn(args)
 

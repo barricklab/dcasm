@@ -8,8 +8,9 @@ assemblies.csv whose runs are mapped-BAM uploads cannot be `clean`.
 
 ENA's filereport does not show this. NCBI's run record does: a run loaded from mapped data carries an
 `assembly` attribute and an `AlignInfo` element naming the reference it was aligned to. This script
-reads those records and writes `sra_source` in assemblies.csv: `mapped-bam` if any of an assembly's
-runs was loaded from mapped data, `reads` if none was, empty if a run could not be looked up.
+reads those records and writes `sra_source` in each row of assemblies.csv: `mapped-bam` if any run
+the row's test uses (test_runs) was loaded from mapped data, `reads` if none was, empty if a run
+could not be looked up.
 
   bin/sra_source.py GCA_001683415.1     # one or more assemblies
   bin/sra_source.py --all               # every row
@@ -129,9 +130,10 @@ def main():
 
     flagged = []
     for r in wanted:
-        r[COLUMN] = runs_source(r["runs"].split(), cache)
+        # judged on the runs the row's test uses
+        r[COLUMN] = runs_source(r["test_runs"].split(), cache)
         if r[COLUMN] != READS:
-            flagged.append(f"  {r['accession']}: {r[COLUMN] or 'not looked up'}")
+            flagged.append(f"  {r['accession']} [{r['test_reads']}]: {r[COLUMN] or 'not looked up'}")
     with open(CSV_PATH, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=FIELDS, lineterminator="\n")
         w.writeheader()

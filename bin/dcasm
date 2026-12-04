@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""dcasm: genome assemblies paired with the reads they were assembled from, for which breseq predicts
+no mutations. Build the references and list the read datasets to compare with them.
+
+  bin/dcasm build --all                      # every reference (downloads what it needs)
+  bin/dcasm build GCA_002847845.2 GCA_...    # just these
+  bin/dcasm datasets --all -o dcasm.csv      # the read datasets, one row per test, as CSV
+  bin/dcasm datasets --all --brefito data.csv  # ... or as a brefito sample sheet
+  bin/dcasm download GCA_002847845.2         # only the NCBI GenBank file(s)
+
+Every command takes accessions (GCA_...) or --all. See USER.md for details.
+"""
+
+import argparse
+import csv
+import os
+import sys
+
+BIN = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, BIN)
+import build  # noqa: E402
+import layout  # noqa: E402
+from make_reference import CSV_PATH, TEST_READS, csv_rows, test_runs  # noqa: E402
+
+DATASET_FIELDS = ["accession", "test_reads", "sra_run", "read_layout", "reference", "organism", "strain",
+                  "group", "assembly_type", "genome_size", "n_sequences", "seq_ids", "n_corrections",
+                  "n_test_corrections", "mean_coverage", "status", "residual", "notes", "biosample",
+                  "bioproject"]
+
+
+def ok_tests(rows):
+    """The tests dcasm offers: those reviewed ok."""
+    return [r for r in rows if r["review"] == "ok"]
+
+
+def select(args, rows, by_test=False):
+    """The ok tests (by_test) or one row per assembly for the accessions asked for, in table order."""
+    tests = ok_tests(rows)
+    known = {r["accession"] for r in tests}
+    if args.all:
+        wanted = known
+    else:
+        unknown = [a for a in args.accessions if a not in known]
+        if unknown:
+            sys.exit(f"not dcasm assemblies (no test reviewed ok in {CSV_PATH}): {' '.join(unknown)}")
+        wanted = set(args.accessions)
+    tests = [r for r in tests if r["accession"] in wanted]
+    if by_test:
+        return tests
+    first = {}
+    for r in tests:
+        first.setdefault(r["accession"], r)
+    return list(first.values())
+
+
+def ensure_download(acc, row, ncbi):
+    if build.download_ok(acc, row):
+        return False
+    (build.fetch_ncbi if ncbi else build.fetch_release)(acc, row)
+    return True
+
+
+def cmd_download(args):
+    rows = select(args, csv_rows())
+    for i, r in enumerate(rows, 1):
+        acc = r["accession"]
+        got = ensure_download(acc, r, args.ncbi)
+        print(f"[{i}/{len(rows)}] {acc}: {layout.genbank_path(acc)}" + ("" if got else " (already here)"))
+
+
+def cmd_build(args):
+    all_rows = csv_rows()
+    rows = select(args, all_rows)
+    tests = select(args, all_rows, by_test=True)
+    breseq, gdtools = build.breseq_tools(args.gdtools, args.breseq)
+    print(f"building with {build.tool_version(breseq)} ({breseq})")
+    for i, r in enumerate(rows, 1):
+        acc = r["accession"]
+        ensure_download(acc, r, args.ncbi)
+        if args.force or not os.path.exists(layout.annotated_path(acc)):
+            build.annotate(acc, r, breseq)
+        n = build.n_corrections(layout.correction_path(acc))
+        if str(n) != (r["n_corrections"] or "0"):
+            sys.exit(f"{acc}: {layout.correction_path(acc)} makes {n} change(s), {CSV_PATH} says {r['n_corrections']}")
+        build.build_assembly_reference(acc, gdtools)
+        made = [layout.reference_path(acc)]
+        for t in tests:
+            if t["accession"] == acc and t.get("test_file"):
+                n = build.build_test_reference(acc, t["test_reads"], gdtools)
+                if str(n) != t["n_test_corrections"]:
+                    sys.exit(f"{acc} [{t['test_reads']}]: {layout.correction_path(acc, t['test_reads'])} makes "
+                             f"{n} change(s), {CSV_PATH} says {t['n_test_corrections']}")
+                made.append(layout.reference_path(acc, t["test_reads"]))
+        print(f"[{i}/{len(rows)}] {acc}: {', '.join(made)}")
+
+
+def dataset_row(r):
+    acc, t = r["accession"], r["test_reads"]
+    (run, layout_type), = test_runs(r)   # every test uses one run
+    return {
+        "accession": acc, "test_reads": t, "sra_run": run,
+        "read_layout": dict(zip(r["runs"].split(), r["read_types"].split())).get(run, ""),
+        "reference": layout.test_reference_path(r), "organism": r["organism"], "strain": r["strain"],
+        "group": r["group"], "assembly_type": r["assembly_type"], "genome_size": r["genome_size"],
+        "n_sequences": r["n_sequences"], "seq_ids": r["seq_ids"], "n_corrections": r["n_corrections"] or "0",
+        "n_test_corrections": r["n_test_corrections"] or "0", "mean_coverage": r["mean_coverage"],
+        "status": r["status"], "residual": layout.residual_path(acc, t),
+        "notes": r["review_notes"] if r["status"] != "clean" else "", "biosample": r["biosample"],
+        "bioproject": r["bioproject"],
+    }
+
+
+def cmd_datasets(args):
+    tests = [r for r in select(args, csv_rows(), by_test=True) if not args.reads or r["test_reads"] == args.reads]
+    data = [dataset_row(r) for r in tests]
+    if args.output:
+        with open(args.output, "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=DATASET_FIELDS, lineterminator="\n")
+            w.writeheader()
+            w.writerows(data)
+        print(f"{args.output}: {len(data)} dataset(s)")
+    if args.brefito:
+        # brefito's sample sheet: one sample per test, its SRA run and its reference (a path relative
+        # to the sheet, which brefito links to)
+        here = os.path.dirname(os.path.abspath(args.brefito))
+        with open(args.brefito, "w", newline="") as f:
+            w = csv.writer(f, lineterminator="\n")
+            w.writerow(["sample", "type", "setting"])
+            for r, d in zip(tests, data):
+                sample = f"{d['accession']}.{d['test_reads']}"
+                for run, brefito_type in test_runs(r):
+                    w.writerow([sample, brefito_type, "sra://" + run])
+                w.writerow([sample, "reference", os.path.relpath(os.path.join(REPO, d["reference"]), here)])
+        print(f"{args.brefito}: brefito sheet with {len(data)} sample(s)")
+    if not args.output and not args.brefito:
+        print(f"{'accession':<16} {'test_reads':<13} {'sra_run':<12} {'reference':<48} organism")
+        for d in data:
+            print(f"{d['accession']:<16} {d['test_reads']:<13} {d['sra_run']:<12} {d['reference']:<48} {d['organism']}")
+        print(f"{len(data)} dataset(s)")
+    missing = sorted({d["reference"] for d in data if not os.path.exists(os.path.join(REPO, d["reference"]))})
+    if missing:
+        print(f"note: {len(missing)} reference(s) not built yet (bin/dcasm build)", file=sys.stderr)
+
+
+REPO = os.path.dirname(BIN)
+
+
+def main():
+    p = argparse.ArgumentParser(prog="dcasm", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def targets(s):
+        s.add_argument("accessions", nargs="*", metavar="ACC", help="GenBank assembly accessions (GCA_...)")
+        s.add_argument("--all", action="store_true", help="every dcasm assembly")
+
+    s = sub.add_parser("download", help="download the NCBI GenBank files (dcasm/genbank/)")
+    targets(s)
+    s.add_argument("--ncbi", action="store_true", help="from NCBI (datasets) instead of the GitHub release")
+    s.set_defaults(fn=cmd_download)
+    s = sub.add_parser("build", help="build the references (dcasm/isescan/, dcasm/reference/)")
+    targets(s)
+    s.add_argument("--ncbi", action="store_true", help="download missing GenBank files from NCBI instead")
+    s.add_argument("--force", action="store_true", help="rebuild the ISEScan-annotated files even if present")
+    s.add_argument("--gdtools", help="gdtools to use (default: the one in env/, pinned in environment.yml)")
+    s.add_argument("--breseq", help="breseq to use (default: the one beside gdtools)")
+    s.set_defaults(fn=cmd_build)
+    s = sub.add_parser("datasets", help="list the read datasets and the reference to compare each with")
+    targets(s)
+    s.add_argument("--reads", choices=TEST_READS, help="only datasets of this read type")
+    s.add_argument("-o", "--output", help="write the list as CSV (e.g. dcasm.csv)")
+    s.add_argument("--brefito", help="write a brefito sample sheet (e.g. data.csv)")
+    s.set_defaults(fn=cmd_datasets)
+    args = p.parse_args()
+    sys.stdout.reconfigure(line_buffering=True)   # progress lines show up in a log as they happen
+    if not args.all and not args.accessions:
+        p.error(f"{args.cmd}: give accessions or --all")
+    if args.all and args.accessions:
+        p.error(f"{args.cmd}: give accessions or --all, not both")
+    # output paths are the caller's; the data paths are the repository's
+    for k in ("output", "brefito"):
+        if getattr(args, k, None):
+            setattr(args, k, os.path.abspath(getattr(args, k)))
+    os.chdir(REPO)
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()

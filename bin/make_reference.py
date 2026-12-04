@@ -7,19 +7,27 @@ and `breseq CONVERT-REFERENCE -s` writes them into the reference.
 
 ISEScan runs on every assembly, including ones whose GenBank record already annotates IS elements, so
 that every reference in the repository is annotated the same way. Its output depends on which ISEScan
-and FragGeneScan are installed, so the annotated reference is built once, committed to references/,
-and its versions and the command that produced it are recorded in assemblies.csv.
+and FragGeneScan are installed, so ISEScan runs once per assembly: its table is committed as
+dcasm/isescan/<accession>.csv, and its versions and the command that produced it are recorded in
+assemblies.csv.
 
   bin/make_reference.py GCA_001683415.1          # build it
   bin/make_reference.py GCA_001683415.1 --force  # rebuild one that already exists
-  bin/make_reference.py --list                   # what is in references/ already
+  bin/make_reference.py --list                   # what is in dcasm/reference/ already
 
-The result is references/<accession>.isescan.gbk.gz, which says in the COMMENT of each record that its
-annotations differ from GenBank's, with ISEScan's table beside it as <accession>.isescan.csv. The
-sequence and sequence ids are GenBank's, so coordinates and seq_ids match the assembly.
+The download is kept as dcasm/genbank/<accession>.gbff.gz, the GenBank flat file exactly as NCBI
+served it (its SHA-256, uncompressed, is source_sha256 in assemblies.csv): the starting point that
+bin/dcasm build makes everything else from, with the committed ISEScan table and corrections.
 
-Only the build columns of the assembly's assemblies.csv row are written; the rest of an existing row
-(runs, status, notes) is kept. A new row starts with status=pending.
+The annotated reference is dcasm/isescan/<accession>.gbk.gz, which says in the COMMENT of each record
+that its annotations differ from GenBank's. The sequence and sequence ids are GenBank's, so
+coordinates and seq_ids match the assembly. An assembly without corrections uses a copy of it as its
+final reference, dcasm/reference/<accession>.gbk.gz (bin/correct_reference.py apply makes the
+corrected one).
+
+Only the build columns are written, into every assemblies.csv row of the assembly (one row per read
+set it is tested with; see test_reads); the rest of each row (runs, status, notes) is kept. A new row
+starts with status=pending, as an Illumina test.
 """
 
 import argparse
@@ -28,6 +36,7 @@ import csv
 import fcntl
 import datetime
 import glob
+import json
 import gzip
 import hashlib
 import os
@@ -36,19 +45,143 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import layout  # noqa: E402
+
 BREFITO_BIN = os.path.expanduser("~/miniconda3/envs/brefito/bin")
-REF_DIR = "references"
+# the final references; assemblies.csv file and test_file are file names in it
+REF_DIR = layout.REFERENCE_DIR
 BUILD_DIR = "build"
 CSV_PATH = "assemblies.csv"
+# the header line of ISEScan's (1.7.3) table; an assembly where it finds no IS elements gets a table
+# with only this line (ISEScan itself writes none)
+ISESCAN_HEADER = ("seqID,family,cluster,isBegin,isEnd,isLen,ncopy4is,start1,end1,start2,end2,score,irId,irLen,"
+                  "nGaps,orfBegin,orfEnd,strand,orfLen,E-value,E-value4copy,type,ov,tir")
 # Every column of assemblies.csv, in order. check_repo.py reads the same list.
-PAIR_FIELDS = ["accession", "group", "assembly_type", "organism", "strain", "biosample", "bioproject", "runs", "read_types",
+#
+# A row is one test of an assembly: breseq run with one read set, named by test_reads, against the
+# assembly's reference. An assembly has one row per read set it is tested with (its Illumina reads,
+# and its long reads when they are accurate enough), so (accession, test_reads) is the key. The
+# pair and build columns describe the assembly and are the same in each of its rows; test_runs,
+# test_read_q, sra_source and the result columns belong to the test. test_read_q is the median
+# per-read quality (Phred, from the mean error rate of each read) of a sample of a long-read test's
+# reads, which is how a nanopore run is judged accurate enough to test on its own.
+PAIR_FIELDS = ["accession", "test_reads", "test_runs", "test_read_q", "group", "assembly_type", "organism", "strain", "biosample", "bioproject", "runs", "read_types",
                "sra_source", "sequencing_tech", "assembler"]
-BUILD_FIELDS = ["file", "n_sequences", "seq_ids", "genome_size", "source_sha256", "isescan_version",
-                "fraggenescan_version", "breseq_version", "n_mobile_element", "n_repeat_region",
+BUILD_FIELDS = ["file", "n_corrections", "n_sequences", "seq_ids", "genome_size", "source_sha256", "genbank_release",
+                "isescan_version",
+                "fraggenescan_version", "n_mobile_element", "n_repeat_region",
                 "date", "command"]
-# written by bin/residuals.py: mutations breseq predicts, evidence it could not explain, coverage
-RESULT_FIELDS = ["n_residual", "n_unassigned_jc", "n_unassigned_mc", "mean_coverage", "status", "notes"]
-FIELDS = PAIR_FIELDS + BUILD_FIELDS + RESULT_FIELDS
+# Evidence types in a breseq output.gd, in the order their counts appear in assemblies.csv: read
+# alignment, missing coverage, new junction, unknown base, copy number, discordant pair, missing
+# pair, pair distance.
+EVIDENCE_TYPES = ["RA", "MC", "JC", "UN", "CN", "DP", "MP", "PD"]
+# written by bin/residuals.py: mutations breseq predicts, its non-rejected evidence of each type,
+# how deep and how even the coverage was, and which breseq ran the test (test_breseq_version, as
+# its output.gd's #=PROGRAM gives it; the breseq that builds the references is pinned in environment.yml)
+RESULT_FIELDS = (["n_residual", "n_homopolymer_indel"] + ["ev_" + t.lower() for t in EVIDENCE_TYPES]
+                 + ["mean_coverage", "mapped_fraction", "coverage_dispersion", "mixture_sites",
+                    "breseq_minutes", "breseq_min_per_gb", "test_breseq_version", "status", "notes"]
+                 # hand review of a pair's breseq results: ok, reject or todo, with the reviewer's notes
+                 + ["review", "review_notes"])
+# A test's own reference, when it needs changes that only its read technology does (a nanopore
+# test's systematic homopolymer errors, say): dcasm/reference/<acc>.<test_reads>.gbk.gz, the
+# assembly's reference (file) with dcasm/correction/<acc>.<test_reads>.gd applied, and how
+# many changes that GenomeDiff makes. Empty when the test uses the assembly's reference.
+TEST_REFERENCE_FIELDS = ["test_file", "n_test_corrections"]
+FIELDS = PAIR_FIELDS + BUILD_FIELDS + TEST_REFERENCE_FIELDS + RESULT_FIELDS
+# Columns that are the test's own; every other column is the assembly's, shared by its rows.
+TEST_FIELDS = ["test_reads", "test_runs", "test_read_q", "sra_source"] + TEST_REFERENCE_FIELDS + RESULT_FIELDS
+
+# What a test's reads are: illumina (every Illumina run), or one brefito long-read type, in the
+# order rows of an assembly are listed. A long-read type says how accurate the reads are, which the
+# read_types column (nanopore, pacbio) does not. Nanopore types are named for Dorado's basecaller
+# models (sup, hac, fast); plain nanopore is accuracy not stated.
+TEST_READS = ["illumina", "nanopore-sup", "nanopore-hac", "nanopore", "nanopore-fast", "pacbio-hifi", "pacbio-clr"]
+
+
+# Tests allowed to be clean below bin/residuals.py's MIN_CLEAN_COVERAGE, each with the reason,
+# decided in review: {(accession, test_reads): reason}
+COVERAGE_EXCEPTIONS = {}
+
+
+def test_reference(row):
+    """The reference file (in dcasm/reference/) a test runs against: its own, or else the assembly's."""
+    return row.get("test_file") or row["file"]
+
+
+def test_runs(row):
+    """[(run, brefito type)] of the runs a row's test uses."""
+    types = dict(zip(row["runs"].split(), row["read_types"].split()))
+    t = row["test_reads"]
+    # a long-read test's reads are given brefito's type of the same name
+    return [(run, types.get(run, "") if t == "illumina" else t) for run in row["test_runs"].split()]
+
+
+def read_family(test_reads):
+    """The read_types value of the runs a test uses: illumina-*, nanopore or pacbio."""
+    return "illumina" if test_reads == "illumina" else test_reads.split("-")[0]
+
+
+def runs_for_test(row, test_reads):
+    """The assembly's runs of the kind a test uses, from its runs and read_types columns."""
+    family = read_family(test_reads)
+    return [run for run, t in zip(row["runs"].split(), row["read_types"].split())
+            if (t.startswith("illumina-") if family == "illumina" else t == family)]
+
+
+_RUN_RECORDS = None
+
+
+def run_records():
+    """run accession -> its SRA record, from bin/find_assemblies.py's cache (empty if missing)."""
+    global _RUN_RECORDS
+    if _RUN_RECORDS is None:
+        try:
+            with open(os.path.join(".cache", "sra_runs.json")) as f:
+                _RUN_RECORDS = {x["run_accession"]: x for v in json.load(f).values() for x in v}
+        except (OSError, ValueError):
+            _RUN_RECORDS = {}
+    return _RUN_RECORDS
+
+
+TEST_COVERAGE = 120   # breseq is run with -l 120, so a run deeper than this gains nothing
+
+
+def choose_test_run(row, test_reads, runs=None, records=None):
+    """The one run a test uses, from the assembly's runs of that kind: the most coverage up to
+    TEST_COVERAGE, then paired-end reads (Illumina), then longer reads or, for long reads, the better
+    median read quality (.cache/read_quality.json), then the more recent run. A test uses one run
+    so that its reads all come from one library: breseq -l 120 reads files in the order given and
+    stops at 120-fold, so with several runs which ones it read depended only on their order."""
+    runs = runs if runs is not None else runs_for_test(row, test_reads)
+    if len(runs) <= 1:
+        return runs[0] if runs else ""
+    recs = records if records is not None else run_records()
+    size = float(row.get("genome_size") or 0)
+    quality = {}
+    if test_reads != "illumina":
+        try:
+            with open(os.path.join(".cache", "read_quality.json")) as f:
+                quality = json.load(f)
+        except (OSError, ValueError):
+            pass
+
+    def key(run):
+        r = recs.get(run, {})
+        bases = float(r.get("base_count") or 0)
+        reads = float(r.get("read_count") or 0)
+        pe = int(r.get("biological_reads") or (2 if r.get("library_layout") == "PAIRED" else 1))
+        coverage = min(bases / size, TEST_COVERAGE) if size else 0
+        length = bases / (reads * pe) if reads else 0
+        third = quality.get(run, {}).get("median_read_q") or 0 if test_reads != "illumina" else length
+        return (round(coverage), pe if test_reads == "illumina" else 0, third, r.get("published", ""), run)
+    return max(runs, key=key)
+
+
+def row_order(r):
+    t = r.get("test_reads", "")
+    return (r["accession"], TEST_READS.index(t) if t in TEST_READS else len(TEST_READS), t)
 
 
 def run(cmd, cwd=None, env=None, check=True, log=None):
@@ -106,9 +239,13 @@ def describe(text):
     return organism, strain, seq_ids, size
 
 
-def file_name(acc):
-    """Name of the committed file: .isescan marks that its annotations differ from GenBank's."""
-    return acc + ".isescan.gbk.gz"
+def download_sha256(path):
+    """SHA-256 of the download's uncompressed bytes (what assemblies.csv records as source_sha256)."""
+    h = hashlib.sha256()
+    with gzip.open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
 
 
 def mark_modified(text, acc, isescan_version):
@@ -171,18 +308,12 @@ def envs_used(build_dir):
 
 
 def tool_versions(build_dir):
-    """(isescan, fraggenescan, breseq) versions from the envs this build used."""
-    isescan = fraggenescan = breseq = ""
+    """(isescan, fraggenescan) versions from the envs this build used."""
+    isescan = fraggenescan = ""
     for d in envs_used(build_dir):
         i, f = env_versions(d)
         isescan, fraggenescan = isescan or i, fraggenescan or f
-        if not breseq:
-            exe = os.path.join(d, "bin", "breseq")
-            if os.path.exists(exe):
-                r = subprocess.run([exe, "--version"], capture_output=True, text=True)
-                m = re.search(r"breseq\s+(\S+(?:\s+revision\s+\S+)?)", r.stdout + r.stderr)
-                breseq = m.group(1) if m else env_versions(d, ("breseq-prerelease", "breseq"))[0]
-    return isescan, fraggenescan, breseq
+    return isescan, fraggenescan
 
 
 @contextlib.contextmanager
@@ -197,19 +328,22 @@ def csv_lock():
             fcntl.flock(f, fcntl.LOCK_UN)
 
 
-def update_row(acc, fields, new_status="pending"):
-    """Merge `fields` into the assemblies.csv row for acc (made if missing), under the lock."""
+def update_row(acc, fields, test_reads=None, new_status="pending"):
+    """Merge `fields` into assemblies.csv under the lock: into the row of one test (acc, test_reads),
+    or with test_reads None into every row of the assembly. A missing row is made (an Illumina test
+    when test_reads is None). A callable value is given the old value and returns the new one."""
     with csv_lock():
         rows = csv_rows()
-        row = next((r for r in rows if r["accession"] == acc), None)
-        if row is None:
-            row = {"accession": acc, "status": new_status}
+        targets = [r for r in rows if r["accession"] == acc
+                   and (test_reads is None or r["test_reads"] == test_reads)]
+        if not targets:
+            t = test_reads or "illumina"
+            row = {"accession": acc, "test_reads": t, "status": new_status}
             rows.append(row)
-        for k, v in fields.items():
-            if callable(v):
-                row[k] = v(row.get(k, ""))
-            else:
-                row[k] = v
+            targets = [row]
+        for row in targets:
+            for k, v in fields.items():
+                row[k] = v(row.get(k, "")) if callable(v) else v
         write_csv(rows)
 
 
@@ -220,15 +354,21 @@ def csv_rows():
 
 
 def write_csv(rows):
-    rows.sort(key=lambda r: r["accession"])
+    """Write assemblies.csv with FIELDS, keeping (at the end) any column already in the file that
+    this code does not know: a process started before a column was added must not drop it."""
+    rows.sort(key=row_order)
+    header = list(FIELDS)
+    if os.path.exists(CSV_PATH):
+        with open(CSV_PATH, newline="") as f:
+            header += [k for k in (csv.DictReader(f).fieldnames or []) if k not in header]
     with open(CSV_PATH, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=FIELDS, lineterminator="\n")
+        w = csv.DictWriter(f, fieldnames=header, lineterminator="\n")
         w.writeheader()
-        w.writerows({k: r.get(k, "") for k in FIELDS} for r in rows)
+        w.writerows({k: r.get(k, "") for k in header} for r in rows)
 
 
 def cmd_list(args):
-    rows = {r["file"]: r for r in csv_rows() if r.get("file")}
+    rows = {r["file"]: r for r in csv_rows() if r.get("file") and r["test_reads"] == "illumina"}
     files = sorted(glob.glob(os.path.join(REF_DIR, "*.gbk.gz")))
     print(f"{len(files)} reference file(s) in {REF_DIR}/, {len(rows)} built row(s) in {CSV_PATH}")
     for path in files:
@@ -244,7 +384,7 @@ def cmd_list(args):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("accession", nargs="?", help="GenBank assembly accession, e.g. GCA_001683415.1")
-    p.add_argument("--list", action="store_true", help="list what is already in references/")
+    p.add_argument("--list", action="store_true", help="list what is already in dcasm/reference/")
     p.add_argument("--force", action="store_true", help="rebuild even if the file exists")
     p.add_argument("--keep-build", action="store_true", help="keep the build directory for inspection")
     args = p.parse_args()
@@ -255,7 +395,7 @@ def main():
     if not re.match(r"^GCA_\d+\.\d+$", acc):
         sys.exit(f"{acc}: expected a GenBank assembly accession such as GCA_001683415.1")
 
-    out_path = os.path.join(REF_DIR, file_name(acc))
+    out_path = layout.annotated_path(acc)
     if os.path.exists(out_path) and not args.force:
         sys.exit(f"{out_path} exists; pass --force to rebuild it")
 
@@ -274,6 +414,11 @@ def main():
         sys.exit(f"{downloaded}: brefito did not produce the reference")
     source_text = read_text(downloaded)
     source_sha = hashlib.sha256(open(downloaded, "rb").read()).hexdigest()
+    # keep the download as NCBI served it: the starting point the annotated reference is rebuilt from
+    os.makedirs(layout.GENBANK_DIR, exist_ok=True)
+    with open(downloaded, "rb") as fi, open(layout.genbank_path(acc), "wb") as raw, \
+            gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as fo:
+        shutil.copyfileobj(fi, fo)
     before = count_features(source_text)
     organism, strain, seq_ids, size = describe(source_text)
     print(f"{acc}: {organism} {strain}, {len(seq_ids)} sequence(s) {' '.join(seq_ids)}, {size} bp; "
@@ -289,35 +434,48 @@ def main():
     produced = os.path.join(build, "annotated-references", acc + ".gbk")
     if not os.path.exists(produced):
         sys.exit(f"{produced}: annotate-genomes did not produce the annotated reference")
-    isescan_version, fraggenescan_version, breseq_version = tool_versions(build)
+    isescan_version, fraggenescan_version = tool_versions(build)
     final_text = mark_modified(read_text(produced), acc, isescan_version)
     if not isescan_version:
         print("  WARNING: could not tell which ISEScan the run used, so assemblies.csv "
               "will not record its version")
-    # the ISEScan table itself, committed beside the reference as the record of what was found
+    # the ISEScan table itself, committed as the record of what was found
+    table = layout.isescan_table(acc)
+    os.makedirs(layout.ISESCAN_DIR, exist_ok=True)
     tables = glob.glob(os.path.join(build, "annotated-references-isescan", acc, "**", "*.csv"),
                        recursive=True)
     if tables:
-        shutil.copyfile(tables[0], os.path.join(REF_DIR, acc + ".isescan.csv"))
-        print(f"  kept the ISEScan table: {REF_DIR}/{acc}.isescan.csv")
+        shutil.copyfile(tables[0], table)
+        print(f"  kept the ISEScan table: {table}")
+    elif isescan_version:
+        # ISEScan writes no table when it finds no IS elements (common for phages): keep a table with
+        # only ISEScan's header, as the record that it ran and found none
+        with open(table, "w") as f:
+            f.write(ISESCAN_HEADER + "\n")
+        print(f"  ISEScan found no IS elements: wrote the empty table {table}")
     else:
-        print("  WARNING: no ISEScan table was kept, so what it found is recorded only "
-              "in the reference's own features")
+        print("  WARNING: no ISEScan table and no ISEScan version, so there is no record that it ran")
 
     after = count_features(final_text)
-    os.makedirs(REF_DIR, exist_ok=True)
     with gzip.open(out_path, "wt") as f:
         f.write(final_text)
     print(f"{acc}: wrote {out_path} ({os.path.getsize(out_path) / 1e6:.1f} MB gzipped, "
           f"{len(final_text) / 1e6:.1f} MB raw); "
           f"{after[0]} mobile_element, {after[1]} repeat_region")
+    # the final reference: a copy of the annotated one until corrections are applied
+    if os.path.exists(layout.correction_path(acc)):
+        print(f"  {layout.correction_path(acc)} exists: run bin/correct_reference.py apply {acc} to rebuild "
+              f"{layout.reference_path(acc)} on this reference")
+    else:
+        os.makedirs(layout.REFERENCE_DIR, exist_ok=True)
+        shutil.copyfile(out_path, layout.reference_path(acc))
 
     update_row(acc, {
         # organism and strain come from the assembly only if nothing has been filled in already
         "organism": lambda old: old or organism, "strain": lambda old: old or strain,
-        "file": os.path.basename(out_path), "n_sequences": len(seq_ids), "seq_ids": " ".join(seq_ids),
+        "file": layout.reference_name(acc), "n_sequences": len(seq_ids), "seq_ids": " ".join(seq_ids),
         "genome_size": size, "source_sha256": source_sha, "isescan_version": isescan_version,
-        "fraggenescan_version": fraggenescan_version, "breseq_version": breseq_version,
+        "fraggenescan_version": fraggenescan_version,
         "n_mobile_element": after[0], "n_repeat_region": after[1],
         "date": datetime.date.today().isoformat(), "command": command,
     })
