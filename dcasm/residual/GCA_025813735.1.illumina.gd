@@ -1,0 +1,3 @@
+#=GENOME_DIFF	1.0
+#=PROGRAM	breseq 0.50.0 revision 687fe1f4590d
+DP	384	.	CP087994	75977	1	CP087994	696759	-1	background_e_value=5.125e-19	candidate_discordant_count=17	concordant_count=NA	discordant_count=17	distinct_discordant_count=17	expected_concordant_count=28.8	frequency=NA	frequency_lower=NA	frequency_upper=NA	neg_log10_discordance_p_value=1.4	new_junction_coverage=0.59	side_1_annotate_key=repeat	side_1_concordant_count=15	side_1_coverage=NA	side_1_discordant_count=17	side_1_redundant=1	side_1_unpaired_count=39	side_2_annotate_key=repeat	side_2_concordant_count=0	side_2_coverage=NA	side_2_discordant_count=17	side_2_redundant=1	side_2_unpaired_count=991

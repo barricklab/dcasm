@@ -1,0 +1,3 @@
+#=GENOME_DIFF	1.0
+#=PROGRAM	breseq 0.50.0 revision 4c9661d9f0ad
+DP	261	.	JBWZJU010000002	103099	1	JBWZJU010000002	103099	1	background_e_value=4.091e-05	candidate_discordant_count=2	concordant_count=1.0	discordant_count=2	distinct_discordant_count=2	expected_concordant_count=2.0	frequency=0.6667	frequency_lower=0.1354	frequency_upper=0.9830	neg_log10_discordance_p_value=0.1	new_junction_coverage=0.99	side_1_annotate_key=gene	side_1_concordant_count=1	side_1_coverage=0.49	side_1_discordant_count=4	side_1_unpaired_count=1	side_2_annotate_key=gene	side_2_concordant_count=1	side_2_coverage=0.49	side_2_discordant_count=4	side_2_unpaired_count=1

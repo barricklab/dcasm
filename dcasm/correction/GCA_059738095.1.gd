@@ -1,0 +1,4 @@
+#=GENOME_DIFF	1.0
+#=PROGRAM	breseq 0.50.0 revision 4c9661d9f0ad
+DEL	.	.	AP028675	1	1
+DEL	.	.	AP028675	257365	1

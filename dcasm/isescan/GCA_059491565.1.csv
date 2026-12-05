@@ -1,0 +1,2 @@
+seqID,family,cluster,isBegin,isEnd,isLen,ncopy4is,start1,end1,start2,end2,score,irId,irLen,nGaps,orfBegin,orfEnd,strand,orfLen,E-value,E-value4copy,type,ov,tir
+CP168513,IS21,IS21_259,2384921,2386355,1435,1,2384921,2384938,2386338,2386355,24,15,18,0,2384986,2386380,-,1395,1.9e-13,1.9e-13,p,1,TGAGCCCGGGATTGGGGC:TGAGCCAGGGCTTGTGGC

@@ -1,0 +1,3 @@
+#=GENOME_DIFF	1.0
+#=PROGRAM	breseq 0.50.0 revision e6732cc81006
+DP	58	.	CP083636	1682508	-1	CP083636	1682952	1	background_e_value=4.966e-03	candidate_discordant_count=7	concordant_count=8.0	discordant_count=9	distinct_discordant_count=8	expected_concordant_count=11.0	frequency=0.5000	frequency_lower=0.2786	frequency_upper=0.7214	neg_log10_discordance_p_value=0.6	new_junction_coverage=0.73	side_1_annotate_key=gene	side_1_concordant_count=2	side_1_coverage=0.18	side_1_discordant_count=9	side_1_unpaired_count=133	side_2_annotate_key=gene	side_2_concordant_count=14	side_2_coverage=1.28	side_2_discordant_count=9	side_2_unpaired_count=36

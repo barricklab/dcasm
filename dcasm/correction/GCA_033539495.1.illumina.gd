@@ -1,0 +1,3 @@
+#=GENOME_DIFF	1.0
+#=PROGRAM	breseq 0.50.0 revision 4c9661d9f0ad
+SUB	.	.	CP137819	1699131	2	GA

@@ -1,0 +1,3 @@
+#=GENOME_DIFF	1.0
+#=PROGRAM	breseq 0.50.0 revision f26b46f23b9a
+DP	90	.	CP081371	79447	1	CP081371	80245	-1	background_e_value=4.003e-302	candidate_discordant_count=53	concordant_count=56.5	discordant_count=53	distinct_discordant_count=51	expected_concordant_count=61.5	frequency=0.4744	frequency_lower=0.3919	frequency_upper=0.5581	neg_log10_discordance_p_value=0.7	new_junction_coverage=0.83	side_1_annotate_key=gene	side_1_concordant_count=67	side_1_coverage=1.09	side_1_discordant_count=53	side_1_unpaired_count=97	side_2_annotate_key=gene	side_2_concordant_count=46	side_2_coverage=0.75	side_2_discordant_count=53	side_2_unpaired_count=93

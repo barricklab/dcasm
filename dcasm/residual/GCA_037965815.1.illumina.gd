@@ -1,0 +1,3 @@
+#=GENOME_DIFF	1.0
+#=PROGRAM	breseq 0.50.0 revision 687fe1f4590d
+DP	381	.	CP150189	3941780	1	CP150189	3942138	-1	background_e_value=1.216e-34	candidate_discordant_count=5	concordant_count=0.0	discordant_count=3	distinct_discordant_count=3	expected_concordant_count=0.0	frequency=1.0000	frequency_lower=0.3684	frequency_upper=1.0000	neg_log10_discordance_p_value=0.0	new_junction_coverage=238.80	side_1_annotate_key=gene	side_1_concordant_count=0	side_1_coverage=0.00	side_1_discordant_count=5	side_1_unpaired_count=11	side_2_annotate_key=gene	side_2_concordant_count=0	side_2_coverage=0.00	side_2_discordant_count=3	side_2_unpaired_count=7

@@ -1,0 +1,3 @@
+#=GENOME_DIFF	1.0
+#=PROGRAM	breseq 0.50.0 revision f26b46f23b9a
+AMP	.	.	CP077059	1127545	38841	2

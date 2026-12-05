@@ -1,0 +1,3 @@
+#=GENOME_DIFF	1.0
+#=PROGRAM	breseq 0.50.0 revision c4bc6007801e
+DP	379	.	CM148755	56627	-1	CM148755	78673	1	background_e_value=2.574e-84	candidate_discordant_count=62	concordant_count=40.5	discordant_count=238	distinct_discordant_count=60	expected_concordant_count=84.0	frequency=0.5970	frequency_lower=0.5102	frequency_upper=0.6794	neg_log10_discordance_p_value=1.5	new_junction_coverage=0.71	side_1_annotate_key=gene	side_1_concordant_count=40	side_1_coverage=0.48	side_1_discordant_count=60	side_1_unpaired_count=55	side_2_annotate_key=gene	side_2_concordant_count=41	side_2_coverage=0.49	side_2_discordant_count=60	side_2_unpaired_count=57

@@ -1,0 +1,3 @@
+#=GENOME_DIFF	1.0
+#=PROGRAM	breseq 0.50.0 revision 687fe1f4590d
+DP	414	.	CP034035	926887	1	CP034035	3711063	-1	background_e_value=1.252e-05	candidate_discordant_count=10	concordant_count=1.5	discordant_count=9	distinct_discordant_count=9	expected_concordant_count=2.3	frequency=0.8571	frequency_lower=0.5649	frequency_upper=0.9830	neg_log10_discordance_p_value=0.0	new_junction_coverage=3.91	side_1_annotate_key=gene	side_1_concordant_count=1	side_1_coverage=0.43	side_1_discordant_count=10	side_1_unpaired_count=150	side_2_annotate_key=gene	side_2_concordant_count=2	side_2_coverage=0.87	side_2_discordant_count=9	side_2_unpaired_count=455

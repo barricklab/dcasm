@@ -1,0 +1,3 @@
+#=GENOME_DIFF	1.0
+#=PROGRAM	breseq 0.50.0 revision c4bc6007801e
+DP	130	.	AP024597	973168	-1	AP024597	1312327	-1	background_e_value=2.303e-14	candidate_discordant_count=25	concordant_count=1.0	discordant_count=25	distinct_discordant_count=23	expected_concordant_count=3.4	frequency=0.9583	frequency_lower=0.8171	frequency_upper=0.9979	neg_log10_discordance_p_value=0.0	new_junction_coverage=6.68	side_1_annotate_key=gene	side_1_concordant_count=1	side_1_coverage=0.29	side_1_discordant_count=26	side_1_unpaired_count=127	side_2_annotate_key=gene	side_2_concordant_count=1	side_2_coverage=0.29	side_2_discordant_count=25	side_2_unpaired_count=165

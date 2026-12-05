@@ -1,0 +1,3 @@
+#=GENOME_DIFF	1.0
+#=PROGRAM	breseq 0.50.0 revision f26b46f23b9a
+SNP	.	.	CP081864	3107767	A

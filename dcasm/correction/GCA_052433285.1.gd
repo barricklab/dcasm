@@ -1,0 +1,4 @@
+#=GENOME_DIFF	1.0
+#=PROGRAM	breseq 0.50.0 revision 2db563856b58
+DEL	.	.	CP076422	446020	10	repeat_length=10	repeat_new_copies=1	repeat_ref_copies=2	repeat_seq=GTTTCGTCTT
+INS	.	.	CP076422	642369	TCTATAATTGACAAATGTAGATTTTGGGAGTATACTGTTG

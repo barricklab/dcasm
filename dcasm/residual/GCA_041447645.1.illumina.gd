@@ -1,0 +1,3 @@
+#=GENOME_DIFF	1.0
+#=PROGRAM	breseq 0.50.0 revision c4bc6007801e
+DP	142	.	CP167165	859644	1	CP167165	3736267	1	background_e_value=7.569e-24	candidate_discordant_count=4	concordant_count=0.0	discordant_count=4	distinct_discordant_count=4	expected_concordant_count=0.0	frequency=1.0000	frequency_lower=0.4729	frequency_upper=1.0000	neg_log10_discordance_p_value=0.0	new_junction_coverage=716.70	side_1_annotate_key=gene	side_1_concordant_count=0	side_1_coverage=0.00	side_1_discordant_count=4	side_1_unpaired_count=117	side_2_annotate_key=gene	side_2_concordant_count=0	side_2_coverage=0.00	side_2_discordant_count=4	side_2_unpaired_count=661

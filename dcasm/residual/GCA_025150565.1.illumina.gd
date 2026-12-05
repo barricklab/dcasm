@@ -1,0 +1,3 @@
+#=GENOME_DIFF	1.0
+#=PROGRAM	breseq 0.50.0 revision c4bc6007801e
+DP	383	.	CP102283	124886	1	CP102283	1319294	1	background_e_value=3.548e-176	candidate_discordant_count=33	concordant_count=28.5	discordant_count=33	distinct_discordant_count=32	expected_concordant_count=57.9	frequency=0.5289	frequency_lower=0.4159	frequency_upper=0.6398	neg_log10_discordance_p_value=0.7	new_junction_coverage=0.55	side_1_annotate_key=gene	side_1_concordant_count=45	side_1_coverage=0.78	side_1_discordant_count=33	side_1_unpaired_count=3699	side_2_annotate_key=gene	side_2_concordant_count=12	side_2_coverage=0.21	side_2_discordant_count=33	side_2_unpaired_count=265

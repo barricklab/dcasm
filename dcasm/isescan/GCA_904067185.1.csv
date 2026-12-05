@@ -1,0 +1,2 @@
+seqID,family,cluster,isBegin,isEnd,isLen,ncopy4is,start1,end1,start2,end2,score,irId,irLen,nGaps,orfBegin,orfEnd,strand,orfLen,E-value,E-value4copy,type,ov,tir
+LR881104,IS200/IS605,IS200/IS605_96,219757,220806,1050,1,0,0,0,0,0,0,0,0,219757,220806,+,1050,7e-102,7e-102,c,1,-:-

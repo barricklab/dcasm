@@ -1,0 +1,3 @@
+#=GENOME_DIFF	1.0
+#=PROGRAM	breseq 0.50.0 revision f26b46f23b9a
+DP	256	.	AP031492	2164118	-1	AP031492	2212081	1	background_e_value=2.300e-17	candidate_discordant_count=24	concordant_count=33.0	discordant_count=24	distinct_discordant_count=24	expected_concordant_count=54.0	frequency=0.4211	frequency_lower=0.3099	frequency_upper=0.5385	neg_log10_discordance_p_value=2.5	new_junction_coverage=0.44	side_1_annotate_key=gene	side_1_concordant_count=37	side_1_coverage=0.68	side_1_discordant_count=24	side_1_unpaired_count=17	side_2_annotate_key=gene	side_2_concordant_count=29	side_2_coverage=0.54	side_2_discordant_count=24	side_2_unpaired_count=18

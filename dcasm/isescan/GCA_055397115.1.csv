@@ -1,0 +1,2 @@
+seqID,family,cluster,isBegin,isEnd,isLen,ncopy4is,start1,end1,start2,end2,score,irId,irLen,nGaps,orfBegin,orfEnd,strand,orfLen,E-value,E-value4copy,type,ov,tir
+AP043666,IS3,IS3_506,412866,414072,1207,1,412866,412904,414035,414072,28,28,39,1,412965,414046,+,1082,2.6e-29,2.6e-29,p,1,TGACCTGCTCGGCTCTTTTCAGACCAGCTGAAACTTGAG:TGACCTGC-CGGGTTTCTTCGGACCACTCAATTCTTGAG
