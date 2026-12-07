@@ -1,24 +1,18 @@
 #=GENOME_DIFF	1.0
-#=PROGRAM	breseq 0.50.0 revision f26b46f23b9a
-MC	3	.	CP149105	97	28635	5496	1486	left_inside_cov=28	left_outside_cov=30	right_inside_cov=29	right_outside_cov=30
-MC	4	.	CP149105	28869	59562	25591	4245	left_inside_cov=29	left_outside_cov=31	right_inside_cov=29	right_outside_cov=30
-MC	5	.	CP149106	1	25135	0	25122	left_inside_cov=0	left_outside_cov=NA	right_inside_cov=5	right_outside_cov=6	sequence_end_zero_coverage_length=12
-MC	6	.	CP149106	30053	59373	25149	0	left_inside_cov=5	left_outside_cov=6	right_inside_cov=0	right_outside_cov=NA	sequence_end_zero_coverage_length=29321
-MC	7	.	CP149116	1	20992	0	0	left_inside_cov=0	left_outside_cov=NA	right_inside_cov=30	right_outside_cov=31	sequence_end_zero_coverage_length=5
-MC	8	.	CP149116	29294	30840	1545	0	left_inside_cov=30	left_outside_cov=32	right_inside_cov=0	right_outside_cov=NA	sequence_end_zero_coverage_length=1
-MC	9	.	CP149119	3322	3482	0	100	left_inside_cov=237	left_outside_cov=238	right_inside_cov=214	right_outside_cov=239
-MC	10	.	CP149120	1	5508	0	5495	left_inside_cov=0	left_outside_cov=NA	right_inside_cov=23	right_outside_cov=29	sequence_end_zero_coverage_length=12
-MC	11	.	CP149120	24595	28746	4146	0	left_inside_cov=25	left_outside_cov=29	right_inside_cov=0	right_outside_cov=NA	sequence_end_zero_coverage_length=5
-CN	25	.	CP149104	1001	2700	2	redundant_before=1000	relative_coverage=1.66	sequence_end=start	tile_size=100
-CN	26	.	CP149105	11601	12500	0	redundant_after=47100	redundant_before=11600	relative_coverage=0	tile_size=100
-CN	27	.	CP149108	2801	4900	2	redundant_after=1400	redundant_before=2800	relative_coverage=2.1	sequence_end=start	tile_size=100
-CN	28	.	CP149111	43401	44300	2	relative_coverage=1.75	sequence_end=end	tile_size=100
-CN	29	.	CP149112	42801	43700	2	relative_coverage=1.73	tile_size=100
-CN	30	.	CP149118	101	1300	2	redundant_after=400	redundant_before=100	relative_coverage=1.55	tile_size=100
-CN	31	.	CP149118	3301	3500	2	redundant_after=1000	redundant_before=500	relative_coverage=2.18	tile_size=100
-CN	32	.	CP149118	8901	9100	0	redundant_after=6500	redundant_before=2300	relative_coverage=0.214	tile_size=100
-CN	33	.	CP149119	3301	3500	0	redundant_after=1000	redundant_before=400	relative_coverage=0.265	tile_size=100
-CN	34	.	CP149120	23201	24400	3	redundant_after=4300	redundant_before=23200	relative_coverage=1	tile_size=100
-DP	942	.	CP149118	3513	-1	CP149119	3379	1	background_e_value=1.708e-136	candidate_discordant_count=82	concordant_count=164.0	discordant_count=82	distinct_discordant_count=55	expected_concordant_count=110.5	frequency=0.2511	frequency_lower=0.2034	frequency_relative_to_seq_id=CP149118	frequency_upper=0.3040	neg_log10_discordance_p_value=1.3	new_junction_coverage=0.50	side_1_annotate_key=gene	side_1_concordant_count=164	side_1_coverage=1.48	side_1_discordant_count=82	side_1_unpaired_count=13	side_2_annotate_key=gene	side_2_concordant_count=108	side_2_coverage=0.78	side_2_discordant_count=82	side_2_unpaired_count=78
-DP	944	.	CP149120	23962	-1	CP149121	154	1	background_e_value=1.127e-07	candidate_discordant_count=10	concordant_count=0.0	discordant_count=10	distinct_discordant_count=9	expected_concordant_count=16.5	frequency=1.0000	frequency_lower=0.7169	frequency_relative_to_seq_id=CP149121	frequency_upper=1.0000	neg_log10_discordance_p_value=1.0	new_junction_coverage=0.55	side_1_annotate_key=gene	side_1_concordant_count=20	side_1_coverage=1.16	side_1_discordant_count=10	side_1_unpaired_count=429	side_2_annotate_key=gene	side_2_concordant_count=0	side_2_coverage=0.00	side_2_discordant_count=10	side_2_unpaired_count=16
-DP	945	.	CP149121	119	1	CP149121	28484	-1	background_e_value=1.127e-07	candidate_discordant_count=10	concordant_count=0.0	discordant_count=9	distinct_discordant_count=9	expected_concordant_count=16.5	frequency=1.0000	frequency_lower=0.7169	frequency_upper=1.0000	neg_log10_discordance_p_value=1.0	new_junction_coverage=0.55	side_1_annotate_key=gene	side_1_concordant_count=0	side_1_coverage=0.00	side_1_discordant_count=9	side_1_unpaired_count=16	side_2_annotate_key=gene	side_2_concordant_count=0	side_2_coverage=0.00	side_2_discordant_count=9	side_2_unpaired_count=99
+#=PROGRAM	breseq 0.50.0 revision e052f4de8737
+MC	3	.	CP149105	87	28616	5506	1467	left_inside_cov=23	left_outside_cov=25	right_inside_cov=22	right_outside_cov=24
+MC	4	.	CP149105	28899	59550	25561	4233	left_inside_cov=23	left_outside_cov=25	right_inside_cov=23	right_outside_cov=24
+MC	5	.	CP149116	1	20772	0	20766	left_inside_cov=0	left_outside_cov=NA	right_inside_cov=3	right_outside_cov=8	sequence_end_zero_coverage_length=5
+MC	6	.	CP149116	29641	30840	1198	0	left_inside_cov=3	left_outside_cov=5	right_inside_cov=0	right_outside_cov=NA	sequence_end_zero_coverage_length=1
+MC	7	.	CP149119	3321	3482	0	0	left_inside_cov=223	left_outside_cov=235	right_inside_cov=204	right_outside_cov=233
+MC	8	.	CP149120	1	5555	0	5542	left_inside_cov=0	left_outside_cov=NA	right_inside_cov=27	right_outside_cov=28	sequence_end_zero_coverage_length=12
+CN	21	.	CP149105	11601	12500	0	redundant_after=47100	redundant_before=11600	relative_coverage=0	tile_size=100
+CN	22	.	CP149105	33301	38000	2	redundant_after=21600	redundant_before=21500	relative_coverage=0.516	tile_size=100
+CN	23	.	CP149112	42501	43800	2	relative_coverage=1.6	sequence_end=end	tile_size=100
+CN	24	.	CP149118	101	1300	2	redundant_after=400	redundant_before=100	relative_coverage=1.59	tile_size=100
+CN	25	.	CP149118	3301	3500	2	redundant_before=700	relative_coverage=2.08	tile_size=100
+CN	26	.	CP149118	8901	9100	0	redundant_after=6500	redundant_before=2300	relative_coverage=0.207	tile_size=100
+CN	27	.	CP149119	3301	3500	0	redundant_before=400	relative_coverage=0.259	tile_size=100
+CN	28	.	CP149120	23301	23900	3	redundant_after=300	redundant_before=23300	relative_coverage=1.92	tile_size=100
+DP	940	.	CP149118	3513	-1	CP149119	3379	1	background_e_value=8.527e-113	candidate_discordant_count=77	concordant_count=164.0	discordant_count=77	distinct_discordant_count=54	expected_concordant_count=108.5	frequency=0.2477	frequency_lower=0.2001	frequency_relative_to_seq_id=CP149118	frequency_upper=0.3005	neg_log10_discordance_p_value=1.4	new_junction_coverage=0.50	side_1_annotate_key=gene	side_1_concordant_count=164	side_1_coverage=1.51	side_1_discordant_count=77	side_1_unpaired_count=10	side_2_annotate_key=gene	side_2_concordant_count=121	side_2_coverage=0.90	side_2_discordant_count=77	side_2_unpaired_count=81
+DP	942	.	CP149120	23964	-1	CP149121	154	1	background_e_value=2.113e-09	candidate_discordant_count=13	concordant_count=0.0	discordant_count=13	distinct_discordant_count=11	expected_concordant_count=16.0	frequency=1.0000	frequency_lower=0.7616	frequency_relative_to_seq_id=CP149121	frequency_upper=1.0000	neg_log10_discordance_p_value=0.7	new_junction_coverage=0.69	side_1_annotate_key=gene	side_1_concordant_count=22	side_1_coverage=1.24	side_1_discordant_count=13	side_1_unpaired_count=439	side_2_annotate_key=gene	side_2_concordant_count=0	side_2_coverage=0.00	side_2_discordant_count=13	side_2_unpaired_count=16

@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import layout  # noqa: E402
@@ -24,6 +25,11 @@ from make_reference import csv_lock, csv_rows, download_sha256, write_csv  # noq
 
 REPO = "barricklab/dcasm"
 MAX_ASSETS = 1000
+# GitHub limits content-creating requests (about 80 a minute, 500 an hour): upload one file at a
+# time, pause between files, and wait out a secondary rate limit instead of failing
+PAUSE = 2
+RETRY_WAIT = 300
+RETRIES = 6
 
 
 def gh(*args, check=True):
@@ -43,6 +49,18 @@ def releases():
         v = gh("release", "view", n, "--json", "assets")
         out[n] = {a["name"] for a in json.loads(v.stdout)["assets"]}
     return out
+
+
+def upload(release, acc):
+    """Upload one file, waiting out GitHub's rate limits. Never --clobber: an asset is never replaced."""
+    for attempt in range(RETRIES + 1):
+        r = gh("release", "upload", release, layout.genbank_path(acc), check=False)
+        if not r.returncode:
+            return
+        if "rate limit" not in r.stderr or attempt == RETRIES:
+            sys.exit(f"{acc}: gh release upload failed:\n{r.stderr}")
+        print(f"  rate limited at {acc}; waiting {RETRY_WAIT} s", flush=True)
+        time.sleep(RETRY_WAIT)
 
 
 def main():
@@ -88,11 +106,12 @@ def main():
             gh("release", "create", n, "--title", f"GenBank files {n.split('_')[1]}", "--notes",
                "NCBI GenBank flat files of dcasm's assemblies, as NCBI served them (gzip). Each file's "
                "uncompressed SHA-256 is source_sha256 in assemblies.csv; bin/dcasm download checks it.")
-        for i in range(0, len(accs), 50):
-            gh("release", "upload", n, *[layout.genbank_path(a) for a in accs[i:i + 50]])
-            for a in accs[i:i + 50]:
-                record[a] = n
-            print(f"  {min(i + 50, len(accs))}/{len(accs)}")
+        for i, a in enumerate(accs, 1):
+            upload(n, a)
+            record[a] = n
+            if i % 25 == 0 or i == len(accs):
+                print(f"  {i}/{len(accs)}", flush=True)
+            time.sleep(PAUSE)
     print(f"{len(record)} assembly(ies) held by a release, {len(plan)} to upload")
     if args.dry_run:
         return

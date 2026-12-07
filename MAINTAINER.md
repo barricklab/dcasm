@@ -248,7 +248,7 @@ bin/residuals.py run GCA_052433285.1 --redo       # there should be no residuals
 bin/verify_corrections.py GCA_052433285.1         # check each change against raw long reads
 ```
 
-`apply` uses the gdtools of the breseq build that made the calls, records `n_corrections`, and sets
+`apply` uses the gdtools pinned in `environment.yml` (`env/`), records `n_corrections`, and sets
 the assembly's tests back to `pending`. `--reads TYPE` (with `init --test`) works on a test's own
 `<acc>.<test_reads>.gd` instead.
 
@@ -371,4 +371,8 @@ upload genbank_<n> dcasm/genbank/<acc>.gbff.gz` and set the assembly's `genbank_
   it downloads). `touch build/PAUSE` stops new breseq batches, and `touch build/STOP` lets the jobs
   in flight finish and then exits. It logs to `build/pipeline.log`.
 * `bin/release_genbank.py`: uploads GenBank files to the releases (see Releasing GenBank files).
+* `bin/tandem_repeats.py ACC… | --all [-o CSV]`: lists the exact tandem repeats (unit ≥ 200 bp,
+  whole repeat < 20% of its record) in the references the ok tests use, one row per repeat, with
+  the GenomeDiff DEL that collapses each to one copy and the datasets that go with it: candidates
+  for simulating duplications. Needs `env/` (numpy).
 * `bin/check_repo.py`: checks the conventions above and lists rows still `pending`.

@@ -17,7 +17,8 @@ dcasm/reference/<accession>.gbk.gz, which the pair then uses.
 init copies the mutation lines of the pair's breseq run (its Illumina test, or --reads TYPE) into
 the GenomeDiff, so curation starts from
 what breseq predicted; it will not overwrite a GenomeDiff that exists without --force. apply runs
-gdtools APPLY with the gdtools of the breseq build that made the residual calls, notes in each
+gdtools APPLY with the breseq pinned in environment.yml (env/), the build every reference is made
+with, notes in each
 record's COMMENT that the sequence now differs from GenBank, points every row of the assembly (one
 per test) at the reference, records `n_corrections`, and sets each test back to pending until
 breseq has been run on it again (except a test rejected in review). A correction file with no
@@ -59,9 +60,8 @@ the corrected one: to move corrected sequence (rotating a linear record that car
 corrections carry before=<AMP id>, the AMP duplicates the record, and DELs within=<AMP id>:1 and :2 cut
 each copy (GCA_024347835.1).
 
-The end-user command bin/dcasm build makes the same files from the NCBI downloads with the breseq
-pinned in environment.yml; apply, for curation, uses the gdtools of the breseq build that made the
-residual calls.
+The end-user command bin/dcasm build makes the same files from the NCBI downloads with the same
+pinned breseq.
 
 apply --reads builds dcasm/reference/<accession>.<test_reads>.gbk.gz from the
 assembly's reference, says in its COMMENT that it is for those reads only, and points only that
@@ -70,10 +70,7 @@ test at it (test_file, n_test_corrections); the assembly's other tests are not t
 """
 
 import argparse
-import glob
 import os
-import re
-import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -84,15 +81,6 @@ from make_reference import TEST_READS, csv_lock, csv_rows, write_csv  # noqa: E4
 import residuals  # noqa: E402
 
 
-def newest_prerelease_gdtools():
-    """gdtools of the newest breseq-prerelease installed in brefito's conda envs (by its dev number)."""
-    best = None
-    for meta in glob.glob(os.path.join(CONDA_ENVS, "*", "conda-meta", "breseq-prerelease-*.json")):
-        m = re.search(r"dev(\d+)", os.path.basename(meta))
-        exe = os.path.join(os.path.dirname(os.path.dirname(meta)), "bin", "gdtools")
-        if m and os.path.exists(exe) and (best is None or int(m.group(1)) > best[0]):
-            best = (int(m.group(1)), exe)
-    return best[1] if best else None
 
 
 def set_reference(acc, name, n):
@@ -118,19 +106,7 @@ def program_of(acc, test_reads="illumina"):
     return ""
 
 
-CONDA_ENVS = os.path.expanduser("~/snakemake-conda-envs")
 
-
-def find_gdtools(program):
-    """The gdtools of the breseq build that reports `program` (its #=PROGRAM line)."""
-    for exe in sorted(glob.glob(os.path.join(CONDA_ENVS, "*", "bin", "gdtools"))):
-        breseq = os.path.join(os.path.dirname(exe), "breseq")
-        if not os.path.exists(breseq):
-            continue
-        r = subprocess.run([breseq, "--version"], capture_output=True, text=True)
-        if program and program in (r.stdout + r.stderr):
-            return exe
-    return None
 
 
 def cmd_init(args):
@@ -163,16 +139,6 @@ def cmd_init(args):
         print(f"{out}: {len(lines)} correction(s) from the breseq residuals; curate, then run apply")
 
 
-def gdtools_for(acc, args):
-    """gdtools of the breseq build that made the calls the corrections were curated from."""
-    if args.gdtools:
-        return args.gdtools
-    for t in TEST_READS:
-        if os.path.exists(residuals.gd_path(acc, t)):
-            gdtools = find_gdtools(program_of(acc, t))
-            if gdtools:
-                return gdtools
-    sys.exit("could not find the gdtools of the breseq build that made the calls; pass --gdtools")
 
 
 def apply_shared(acc, args):
@@ -182,7 +148,7 @@ def apply_shared(acc, args):
     topology = topology_lines(gd) if os.path.exists(gd) else []
     gdtools = None
     if n or topology:
-        gdtools = args.gdtools or (newest_prerelease_gdtools() if topology else None) or gdtools_for(acc, args)
+        gdtools = build.breseq_tools(args.gdtools)[1]
     count = build.build_assembly_reference(acc, gdtools)
     set_reference(acc, layout.reference_name(acc), count)
     if not count:
@@ -220,7 +186,7 @@ def apply_tests(acc, args, only=None):
                 set_test_reference(acc, t, "", 0)
                 print(f"{acc} [{t}]: no changes in {gd}; the test uses the assembly's reference again")
             continue
-        build.build_test_reference(acc, t, gdtools_for(acc, args))
+        build.build_test_reference(acc, t, build.breseq_tools(args.gdtools)[1])
         set_test_reference(acc, t, layout.reference_name(acc, t), n)
         print(f"{acc} [{t}]: applied {n} {t}-only change(s) to {r['file']} -> {out}; "
               f"rerun bin/residuals.py run {acc} --reads {t} --redo")
@@ -255,7 +221,7 @@ def main():
     s.set_defaults(fn=cmd_init)
     s = sub.add_parser("apply", help="apply dcasm/correction/<acc>.gd to build dcasm/reference/<acc>.gbk.gz")
     s.add_argument("accessions", nargs="+")
-    s.add_argument("--gdtools", help="gdtools to use (default: the build that made the breseq calls)")
+    s.add_argument("--gdtools", help="gdtools to use (default: env/, pinned in environment.yml)")
     s.add_argument("--reads", choices=TEST_READS,
                    help="rebuild only this test's own reference (from dcasm/correction/<acc>.<reads>.gd)")
     s.set_defaults(fn=cmd_apply)
