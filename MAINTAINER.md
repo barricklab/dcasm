@@ -371,8 +371,9 @@ upload genbank_<n> dcasm/genbank/<acc>.gbff.gz` and set the assembly's `genbank_
   it downloads). `touch build/PAUSE` stops new breseq batches, and `touch build/STOP` lets the jobs
   in flight finish and then exits. It logs to `build/pipeline.log`.
 * `bin/release_genbank.py`: uploads GenBank files to the releases (see Releasing GenBank files).
-* `bin/tandem_repeats.py ACC… | --all [-o CSV]`: lists the exact tandem repeats (unit ≥ 200 bp,
-  whole repeat < 20% of its record) in the references the ok tests use, one row per repeat, with
-  the GenomeDiff DEL that collapses each to one copy and the datasets that go with it: candidates
-  for simulating duplications. Needs `env/` (numpy).
+* `bin/tandem_repeats.py ACC… | --all [-o CSV]`: lists the simple tandem repeats in the references
+  the ok tests use: exact (unit ≥ 250 bp) or, for units ≥ 2 kb, ≥ 97% identical copies, the whole
+  repeat < 20% of its record, its unit found nowhere else in the genome. One row per repeat, with
+  the GenomeDiff DEL that collapses it to one copy and the datasets that go with it: candidates
+  for simulating duplications. `--all-repeats` lists every repeat found. Needs `env/` (numpy).
 * `bin/check_repo.py`: checks the conventions above and lists rows still `pending`.
